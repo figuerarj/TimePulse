@@ -1,302 +1,939 @@
-
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { TimeEntry, AppSettings } from '../types';
-import { calculateWorkHours, calculateEarnings, getLocalDateString } from '../utils/timeUtils';
+import {
+  calculateEarningsBreakdown,
+  calculateWorkHours,
+  formatDecimalToHuman,
+  formatDisplayDate,
+  formatDisplayTime,
+  formatHours,
+  formatMoney,
+  getRoundedTimeRange,
+} from '../utils/timeUtils';
+import {
+  StatsPeriodType,
+  getCalendarWeeks,
+  getOrderedWeekdays,
+  getPeriodRange,
+  navigatePeriod,
+  parseLocalDate,
+} from '../utils/periodUtils';
 import { translations } from '../utils/translations';
-import { TrendingUp, Zap, Target, ChevronLeft, ChevronRight, RotateCcw, LayoutList, Flame, BarChart, Scale, DollarSign, Calendar as CalendarIcon, Filter } from 'lucide-react';
-import { 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer 
-} from 'recharts';
+import {
+  Zap,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Clock,
+  Calendar,
+  Umbrella,
+  Briefcase,
+  Target,
+  Copy,
+  Check,
+  FileSpreadsheet,
+  X,
+} from 'lucide-react';
+import CalendarDayModal from './CalendarDayModal';
 
 interface StatsViewProps {
   entries: TimeEntry[];
   settings: AppSettings;
+  onEdit?: (entry: TimeEntry) => void;
+  onDelete?: (id: string) => void;
+  onAddForDate?: (dateStr: string) => void;
 }
 
-const StatsView: React.FC<StatsViewProps> = ({ entries, settings }) => {
-  const t = translations[settings.language || 'en'];
+interface DaySummary {
+  regularHours: number;
+  overtimeHours: number;
+  holidayWorkedHours: number;
+  holidayPaidHours: number;
+  hasEntry: boolean;
+  hasHoliday: boolean;
+  displayHours: number;
+}
+
+interface SummaryRow {
+  key: string;
+  label: string;
+  hours: number;
+  rate: number | null;
+  pay: number;
+}
+
+const formatPlainDecimal = (value: number): string => {
+  const safe = Number.isFinite(value) ? value : 0;
+  const normalized = Math.abs(safe) < 0.005 ? 0 : safe;
+  return normalized.toFixed(2);
+};
+
+const resolveUniformRate = (rates: number[]): number | null => {
+  if (rates.length === 0) return null;
+  const firstRounded = Math.round(rates[0] * 10000);
+  for (let i = 1; i < rates.length; i++) {
+    if (Math.round(rates[i] * 10000) !== firstRounded) {
+      return null;
+    }
+  }
+  return rates[0];
+};
+
+const formatHoursBreakdownLine = (
+  prefix: string,
+  regularHours: number,
+  overtimeHours: number,
+  holidayHours: number,
+  otLabel: string,
+  holidayLabel: string
+): string => {
+  const parts: string[] = [];
+  if (regularHours > 0) parts.push(`${formatHours(regularHours)}h`);
+  if (overtimeHours > 0) parts.push(`${formatHours(overtimeHours)}h ${otLabel}`);
+  if (holidayHours > 0) parts.push(`${formatHours(holidayHours)}h ${holidayLabel}`);
+
+  const total = regularHours + overtimeHours + holidayHours;
+  if (parts.length === 0) {
+    return `${prefix}: ${formatHours(0)}h`;
+  }
+  if (parts.length === 1) {
+    return `${prefix}: ${parts[0]}`;
+  }
+  return `${prefix}: ${parts.join(' + ')} = ${formatHours(total)}h`;
+};
+
+const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDelete, onAddForDate }) => {
+  const t = translations[settings.language] || translations.en;
   const locale = settings.language === 'pt' ? 'pt-BR' : 'en-US';
   const displayCurrency = (settings.currency || '').toUpperCase();
-  
-  const [pivotDate, setPivotDate] = useState(new Date());
-  
-  // Estados para o filtro de período
-  const [customStart, setCustomStart] = useState(getLocalDateString(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
-  const [customEnd, setCustomEnd] = useState(getLocalDateString(new Date()));
 
-  const getWeekRange = (date: Date) => {
-    const d = new Date(date);
-    const day = d.getDay();
-    const diff = d.getDate() - day;
-    const start = new Date(d.setDate(diff));
-    start.setHours(0,0,0,0);
-    const end = new Date(start);
-    end.setDate(start.getDate() + 6);
-    end.setHours(23,59,59,999);
-    return { start, end };
-  };
+  const [periodType, setPeriodType] = useState<StatsPeriodType>('week');
+  const [pivotDate, setPivotDate] = useState<Date>(() => new Date());
+  const [selectedDateStr, setSelectedDateStr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [manualCopyText, setManualCopyText] = useState<string | null>(null);
+  const manualTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const currentRange = getWeekRange(pivotDate);
+  useEffect(() => {
+    if (manualCopyText !== null && manualTextareaRef.current) {
+      manualTextareaRef.current.focus();
+      manualTextareaRef.current.select();
+    }
+  }, [manualCopyText]);
 
-  const navigateWeek = (offset: number) => {
-    const next = new Date(pivotDate);
-    next.setDate(next.getDate() + (offset * 7));
-    setPivotDate(next);
+  const currentRange = React.useMemo(
+    () => getPeriodRange(periodType, pivotDate),
+    [periodType, pivotDate]
+  );
+
+  useEffect(() => {
+    setManualCopyText(null);
+    setCopied(false);
+    setSelectedDateStr(null);
+  }, [periodType, currentRange.startStr, currentRange.endStr]);
+
+  const handleNavigate = (offset: number) => {
+    setPivotDate((prev) => navigatePeriod(periodType, prev, offset));
   };
 
   const resetToToday = () => setPivotDate(new Date());
 
   const stats = React.useMemo(() => {
-    const weekEntries = entries.filter(e => {
-        const entryDate = new Date(e.date + 'T12:00:00');
-        return entryDate >= currentRange.start && entryDate <= currentRange.end;
-    });
+    const periodEntries = entries
+      .filter((e) => e.date >= currentRange.startStr && e.date <= currentRange.endStr)
+      .sort((a, b) => {
+        const dateCmp = b.date.localeCompare(a.date);
+        if (dateCmp !== 0) return dateCmp;
+        return (b.startTime || '').localeCompare(a.startTime || '');
+      });
 
-    const chartData = t.daysShort.map((dayName, index) => {
-      const d = new Date(currentRange.start);
-      d.setDate(d.getDate() + index);
-      const dateStr = getLocalDateString(d);
-      const dayEntries = weekEntries.filter(e => e.date === dateStr);
-      const dayHours = dayEntries.reduce((acc, curr) => acc + calculateWorkHours(curr, settings), 0);
-      return { name: dayName, hours: parseFloat(dayHours.toFixed(1)) };
-    });
+    let totalEarnings = 0;
+    let workedHours = 0;
+    let regularHours = 0;
+    let regularPay = 0;
+    let overtimeHours = 0;
+    let overtimePay = 0;
+    let holidayWorkedHours = 0;
+    let holidayWorkedPay = 0;
+    let holidayPaidHours = 0;
+    let holidayPaidPay = 0;
+    let totalGrossHours = 0;
 
-    const weekHours = weekEntries.reduce((acc, curr) => acc + calculateWorkHours(curr, settings), 0);
-    const weekEarnings = weekEntries.reduce((acc, curr) => {
-        return acc + calculateEarnings(curr, settings);
-    }, 0);
+    const regularRates: number[] = [];
+    const overtimeRates: number[] = [];
+    const holidayWorkedRates: number[] = [];
+    const holidayPaidRates: number[] = [];
 
-    const goalPercentage = Math.min(100, (weekHours / (settings.weeklyGoalHours || 40)) * 100);
+    const workedDates = new Set<string>();
+    const dayMap: Record<string, DaySummary> = {};
 
-    const prevWeekStart = new Date(currentRange.start);
-    prevWeekStart.setDate(prevWeekStart.getDate() - 7);
-    const prevWeekEnd = new Date(prevWeekStart);
-    prevWeekEnd.setDate(prevWeekStart.getDate() + 6);
-    prevWeekEnd.setHours(23, 59, 59, 999);
+    periodEntries.forEach((entry) => {
+      const b = calculateEarningsBreakdown(entry, settings);
+      const baseRate = entry.hourlyRate ?? settings.hourlyRate;
+      const entryWorked = b.regularHours + b.overtimeHours + b.holidayWorkedHours;
 
-    const prevWeekEarnings = entries
-        .filter(e => {
-            const d = new Date(e.date + 'T12:00:00');
-            return d >= prevWeekStart && d <= prevWeekEnd;
-        })
-        .reduce((acc, curr) => acc + calculateEarnings(curr, settings), 0);
+      totalEarnings += b.totalPay;
+      workedHours += entryWorked;
+      regularHours += b.regularHours;
+      regularPay += b.regularPay;
+      overtimeHours += b.overtimeHours;
+      overtimePay += b.overtimePay;
+      holidayWorkedHours += b.holidayWorkedHours;
+      holidayWorkedPay += b.holidayWorkedPay;
+      holidayPaidHours += b.holidayPaidHours;
+      holidayPaidPay += b.holidayPaidPay;
+      totalGrossHours += b.totalHours;
 
-    const targetMonth = pivotDate.getMonth();
-    const targetYear = pivotDate.getFullYear();
-    const monthlyEntries = entries.filter(e => {
-        const d = new Date(e.date + 'T12:00:00');
-        return d.getMonth() === targetMonth && d.getFullYear() === targetYear;
-    });
-
-    const monthlyEarnings = monthlyEntries.reduce((acc, curr) => {
-        return acc + calculateEarnings(curr, settings);
-    }, 0);
-
-    // Cálculo do período customizado
-    const customEntries = entries.filter(e => e.date >= customStart && e.date <= customEnd);
-    const customTotalHours = customEntries.reduce((acc, curr) => acc + calculateWorkHours(curr, settings), 0);
-    const customTotalEarnings = customEntries.reduce((acc, curr) => acc + calculateEarnings(curr, settings), 0);
-
-    const weeksOfMonthMap: { [key: string]: { start: Date, end: Date, earnings: number, hours: number } } = {};
-    monthlyEntries.forEach(e => {
-        const d = new Date(e.date + 'T12:00:00');
-        const day = d.getDay();
-        const diff = d.getDate() - day;
-        const wStart = new Date(d.setDate(diff));
-        wStart.setHours(0,0,0,0);
-        const key = getLocalDateString(wStart);
-        if (!weeksOfMonthMap[key]) {
-            const wEnd = new Date(wStart);
-            wEnd.setDate(wStart.getDate() + 6);
-            weeksOfMonthMap[key] = { start: wStart, end: wEnd, earnings: 0, hours: 0 };
+      if (b.regularHours > 0) {
+        regularRates.push(baseRate);
+      }
+      if (b.overtimeHours > 0) {
+        overtimeRates.push(baseRate * (settings.otRateMultiplier || 1.5));
+      }
+      if (b.holidayWorkedHours > 0) {
+        const first12Rate = (settings.holidayWorkedRate || 0) > 0
+          ? settings.holidayWorkedRate
+          : baseRate * (settings.holidayRateMultiplier || 1);
+        holidayWorkedRates.push(first12Rate);
+        if (b.holidayWorkedHours > 12) {
+          holidayWorkedRates.push(baseRate * 2);
         }
-        const h = calculateWorkHours(e, settings);
-        weeksOfMonthMap[key].hours += h;
-        weeksOfMonthMap[key].earnings += calculateEarnings(e, settings);
+      }
+      if (b.holidayPaidHours > 0) {
+        holidayPaidRates.push(baseRate);
+      }
+
+      if (entryWorked > 0) {
+        workedDates.add(entry.date);
+      }
+
+      if (!dayMap[entry.date]) {
+        dayMap[entry.date] = {
+          regularHours: 0,
+          overtimeHours: 0,
+          holidayWorkedHours: 0,
+          holidayPaidHours: 0,
+          hasEntry: false,
+          hasHoliday: false,
+          displayHours: 0,
+        };
+      }
+      const d = dayMap[entry.date];
+      d.hasEntry = true;
+      if (entry.isHoliday) d.hasHoliday = true;
+      d.regularHours += b.regularHours;
+      d.overtimeHours += b.overtimeHours;
+      d.holidayWorkedHours += b.holidayWorkedHours;
+      d.holidayPaidHours += b.holidayPaidHours;
     });
 
-    const monthlyWeeksBreakdown = Object.values(weeksOfMonthMap).sort((a, b) => b.start.getTime() - a.start.getTime());
+    Object.values(dayMap).forEach((d) => {
+      if (d.hasHoliday) {
+        d.displayHours = d.holidayWorkedHours > 0
+          ? d.holidayWorkedHours + d.regularHours + d.overtimeHours
+          : d.holidayPaidHours + d.regularHours + d.overtimeHours;
+      } else {
+        d.displayHours = d.regularHours + d.overtimeHours;
+      }
+    });
+
+    const calendarWeeks =
+      periodType === 'day'
+        ? []
+        : getCalendarWeeks(periodType, currentRange).map((weekCells) => {
+            let wRegular = 0;
+            let wOvertime = 0;
+            let wHoliday = 0;
+            const cells = weekCells.map((cell) => {
+              const info = dayMap[cell.dateStr];
+              if (cell.inPeriod && info) {
+                wRegular += info.regularHours;
+                wOvertime += info.overtimeHours;
+                wHoliday += info.holidayWorkedHours + info.holidayPaidHours;
+              }
+              return {
+                ...cell,
+                info,
+              };
+            });
+            return {
+              cells,
+              regularHours: wRegular,
+              overtimeHours: wOvertime,
+              holidayHours: wHoliday,
+              totalHours: wRegular + wOvertime + wHoliday,
+            };
+          });
+
+    const summaryRows: SummaryRow[] = [
+      {
+        key: 'regular',
+        label: t.regular,
+        hours: regularHours,
+        rate: resolveUniformRate(regularRates),
+        pay: regularPay,
+      },
+      {
+        key: 'overtime',
+        label: t.overtime,
+        hours: overtimeHours,
+        rate: resolveUniformRate(overtimeRates),
+        pay: overtimePay,
+      },
+      {
+        key: 'holidayWorked',
+        label: t.holidayWorked,
+        hours: holidayWorkedHours,
+        rate: resolveUniformRate(holidayWorkedRates),
+        pay: holidayWorkedPay,
+      },
+      {
+        key: 'holidayPaid',
+        label: t.holidayPaidLabel,
+        hours: holidayPaidHours,
+        rate: resolveUniformRate(holidayPaidRates),
+        pay: holidayPaidPay,
+      },
+    ].filter((row) => row.hours > 0 || row.pay > 0);
 
     return {
-      weekHours,
-      weekEarnings,
-      monthlyEarnings,
-      monthlyWeeksBreakdown,
-      goalPercentage,
-      prevWeekEarnings,
-      chartData,
-      customTotalHours,
-      customTotalEarnings,
-      activeDays: new Set(weekEntries.map(e => e.date)).size
+      periodEntries,
+      totalEarnings,
+      workedHours,
+      regularHours,
+      overtimeHours,
+      holidayWorkedHours,
+      holidayPaidHours,
+      totalGrossHours,
+      workedDays: workedDates.size,
+      calendarWeeks,
+      summaryRows,
     };
-  }, [entries, settings, currentRange, pivotDate, customStart, customEnd, t.daysShort]);
+  }, [entries, settings, currentRange, periodType, t]);
 
-  const rangeDisplay = `${currentRange.start.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })} - ${currentRange.end.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })}`;
+  const orderedWeekdays = React.useMemo(
+    () => getOrderedWeekdays(t.daysShort),
+    [t.daysShort]
+  );
+
+  const formatShortDay = (date: Date) => {
+    const dd = String(date.getDate()).padStart(2, '0');
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    return settings.dateFormat === 'DD/MM/YYYY' ? `${dd}/${mm}` : `${mm}/${dd}`;
+  };
+
+  const periodSubtitle = React.useMemo(() => {
+    switch (periodType) {
+      case 'day':
+        return t.periodDay;
+      case 'week':
+        return t.weekStart;
+      case 'biweekly':
+        return t.periodBiweekly;
+      case 'month':
+        return t.periodMonth;
+    }
+  }, [periodType, t]);
+
+  const rangeDisplay = React.useMemo(() => {
+    if (periodType === 'day') {
+      const weekday = currentRange.start.toLocaleDateString(locale, { weekday: 'short' });
+      return `${weekday}, ${formatDisplayDate(currentRange.startStr, settings.dateFormat)}`;
+    }
+    if (periodType === 'month') {
+      return currentRange.start.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
+    }
+    if (currentRange.start.getFullYear() !== currentRange.end.getFullYear()) {
+      return `${formatDisplayDate(currentRange.startStr, settings.dateFormat)} - ${formatDisplayDate(currentRange.endStr, settings.dateFormat)}`;
+    }
+    return `${formatShortDay(currentRange.start)} - ${formatShortDay(currentRange.end)}`;
+  }, [periodType, currentRange, locale, settings.dateFormat]);
+
+  const buildCopyText = (): string => {
+    const startFormatted = formatDisplayDate(currentRange.startStr, settings.dateFormat);
+    const endFormatted = formatDisplayDate(currentRange.endStr, settings.dateFormat);
+
+    const lines: string[] = [];
+    lines.push(`${t.periodLabel}\t${startFormatted}\t${endFormatted}`);
+    lines.push([t.summaryItem, t.summaryHours, t.summaryRate, t.summaryAmount].join('\t'));
+
+    stats.summaryRows.forEach((row) => {
+      lines.push(
+        [
+          row.label,
+          formatPlainDecimal(row.hours),
+          row.rate !== null ? formatPlainDecimal(row.rate) : '—',
+          formatPlainDecimal(row.pay),
+        ].join('\t')
+      );
+    });
+
+    lines.push(
+      [
+        t.grossTotal,
+        formatPlainDecimal(stats.totalGrossHours),
+        '—',
+        formatPlainDecimal(stats.totalEarnings),
+      ].join('\t')
+    );
+
+    lines.push('');
+
+    lines.push(
+      [
+        t.date,
+        t.csvStart,
+        t.csvEnd,
+        t.csvBreak,
+        t.regular,
+        t.overtime,
+        t.holidayWorked,
+        `${t.holidayPaidLabel} (${t.summaryHours})`,
+        t.summaryAmount,
+      ].join('\t')
+    );
+
+    const chronological = [...stats.periodEntries].sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      return (a.startTime || '').localeCompare(b.startTime || '');
+    });
+
+    chronological.forEach((entry) => {
+      const b = calculateEarningsBreakdown(entry, settings);
+      const isUnworkedHoliday = entry.isHoliday && !entry.holidayWorked;
+      const breakMinutes = isUnworkedHoliday
+        ? 0
+        : entry.unpaidBreakMinutes !== undefined
+          ? entry.unpaidBreakMinutes
+          : (Number(settings.unpaidBreakMinutes) || 0);
+
+      lines.push(
+        [
+          formatDisplayDate(entry.date, settings.dateFormat),
+          isUnworkedHoliday ? '—' : formatDisplayTime(entry.startTime, settings.timeFormat),
+          isUnworkedHoliday ? '—' : formatDisplayTime(entry.endTime, settings.timeFormat),
+          String(breakMinutes),
+          formatPlainDecimal(b.regularHours),
+          formatPlainDecimal(b.overtimeHours),
+          formatPlainDecimal(b.holidayWorkedHours),
+          formatPlainDecimal(b.holidayPaidHours),
+          formatPlainDecimal(b.totalPay),
+        ].join('\t')
+      );
+    });
+
+    return lines.join('\n');
+  };
+
+  const handleCopySummary = async () => {
+    const text = buildCopyText();
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        setManualCopyText(null);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2500);
+        return;
+      }
+      throw new Error('Clipboard unavailable');
+    } catch {
+      setManualCopyText(text);
+    }
+  };
+
+  const periodOptions: { id: StatsPeriodType; label: string }[] = [
+    { id: 'day', label: t.periodDay },
+    { id: 'week', label: t.periodWeek },
+    { id: 'biweekly', label: t.periodBiweekly },
+    { id: 'month', label: t.periodMonth },
+  ];
+
+  const periodTotalLine = formatHoursBreakdownLine(
+    'Total',
+    stats.regularHours,
+    stats.overtimeHours,
+    stats.holidayWorkedHours + stats.holidayPaidHours,
+    t.otShort,
+    t.holiday
+  );
 
   return (
-    <div className="p-6 space-y-8 pb-32">
+    <div className="p-6 space-y-6 pb-32">
       <div className="flex justify-between items-start">
         <div>
           <h2 className="text-2xl font-bold text-slate-800 dark:text-slate-100">{t.analytics}</h2>
           <p className="text-slate-500 dark:text-slate-400 text-sm italic">{t.trackingTrends}</p>
         </div>
-        <button onClick={resetToToday} className="p-2 bg-slate-100 dark:bg-slate-800 rounded-full text-slate-500 active:scale-90 transition-all">
+        <button
+          onClick={resetToToday}
+          title={t.backToToday}
+          aria-label={t.backToToday}
+          className="p-2 bg-slate-100 dark:bg-slate-800 rounded-full text-slate-500 active:scale-90 transition-all"
+        >
           <RotateCcw className="w-5 h-5" />
         </button>
       </div>
 
+      <div className="bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-100 dark:border-slate-800 grid grid-cols-4 gap-1 shadow-sm">
+        {periodOptions.map((option) => {
+          const active = periodType === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => setPeriodType(option.id)}
+              className={`py-2 px-2 rounded-xl text-[11px] font-bold transition-all ${
+                active
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+
       <div className="bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between shadow-sm">
-        <button onClick={() => navigateWeek(-1)} className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-indigo-600 transition-colors">
-            <ChevronLeft className="w-6 h-6" />
+        <button
+          type="button"
+          onClick={() => handleNavigate(-1)}
+          className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-indigo-600 transition-colors"
+        >
+          <ChevronLeft className="w-6 h-6" />
         </button>
         <div className="text-center">
-            <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">{t.weekStart}</p>
-            <p className="font-bold text-slate-800 dark:text-slate-200">{rangeDisplay}</p>
+          <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+            {periodSubtitle}
+          </p>
+          <p className="font-bold text-slate-800 dark:text-slate-200 capitalize">{rangeDisplay}</p>
         </div>
-        <button onClick={() => navigateWeek(1)} className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-indigo-600 transition-colors">
-            <ChevronRight className="w-6 h-6" />
+        <button
+          type="button"
+          onClick={() => handleNavigate(1)}
+          className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-indigo-600 transition-colors"
+        >
+          <ChevronRight className="w-6 h-6" />
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4">
-        <div className="bg-indigo-600 p-6 rounded-3xl shadow-xl shadow-indigo-100 dark:shadow-none relative overflow-hidden text-white">
-          <div className="absolute top-0 right-0 p-4 opacity-10"><TrendingUp className="w-20 h-20" /></div>
-          <p className="text-indigo-100 text-[10px] font-bold uppercase tracking-widest">{t.weekEarnings}</p>
-          <h3 className="text-4xl font-black mt-1">{displayCurrency} {stats.weekEarnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</h3>
-          <div className="mt-4 flex items-center gap-2 text-indigo-100 font-semibold text-sm">
-            <Zap className="w-4 h-4" />
-            <span>{stats.weekHours.toFixed(1)} {t.loggedWeek}</span>
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
-        <div className="flex items-center gap-2 px-1">
-          <BarChart className="w-4 h-4 text-indigo-500" />
-          <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm uppercase tracking-wide">{t.last7Days}</h3>
-        </div>
-        <div className="h-[180px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={stats.chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-              <defs>
-                <linearGradient id="colorHours" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.3}/>
-                  <stop offset="95%" stopColor="#4f46e5" stopOpacity={0}/>
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={settings.theme === 'dark' ? '#1e293b' : '#f1f5f9'} />
-              <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#94a3b8', fontStretch: 'condensed', fontWeight: 600 }} dy={10} />
-              <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} />
-              <Tooltip contentStyle={{ backgroundColor: settings.theme === 'dark' ? '#0f172a' : '#ffffff', borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)', fontSize: '12px' }} itemStyle={{ color: '#4f46e5', fontWeight: 'bold' }} cursor={{ stroke: '#4f46e5', strokeWidth: 2, strokeDasharray: '5 5' }} />
-              <Area type="monotone" dataKey="hours" stroke="#4f46e5" strokeWidth={3} fillOpacity={1} fill="url(#colorHours)" animationDuration={1500} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-4">{t.prevWeekEarnings}</p>
-          <div>
+      {periodType !== 'day' ? (
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+          <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
-                <p className="text-xl font-black text-emerald-600">
-                   {displayCurrency} {stats.prevWeekEarnings.toLocaleString(undefined, { minimumFractionDigits: 1 })}
-                </p>
-                <DollarSign className="w-5 h-5 text-emerald-500" />
+              <Calendar className="w-4 h-4 text-indigo-500" />
+              <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm uppercase tracking-wide">
+                {t.calendarTitle}
+              </h3>
             </div>
-            <p className="text-[10px] text-slate-400 uppercase font-bold">
-              {t.history}
-            </p>
+            <div className="flex items-center gap-2.5 text-[9px] font-bold text-slate-400">
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
+                {t.legendWorked}
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-orange-500"></span>
+                {t.legendHoliday}
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-slate-200 dark:bg-slate-700"></span>
+                {t.legendEmpty}
+              </span>
+            </div>
           </div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-4">{t.goalProgress}</p>
-          <div>
-            <div className="flex justify-between items-end mb-1">
-                <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400">{stats.goalPercentage.toFixed(0)}%</p>
-                <Target className="w-4 h-4 text-indigo-300 mb-1" />
-            </div>
-            <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                <div className="bg-indigo-600 h-full transition-all" style={{ width: `${stats.goalPercentage}%` }}></div>
-            </div>
-            <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 uppercase font-bold">{t.weeklyGoal}: {settings.weeklyGoalHours}h</p>
-          </div>
-        </div>
-      </div>
 
-      <div className="space-y-4">
-        <div className="flex items-center gap-2 px-1">
-            <LayoutList className="w-4 h-4 text-indigo-500" />
-            <h3 className="font-bold text-slate-800 dark:text-slate-200">{t.monthBreakdown}</h3>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm divide-y divide-slate-50 dark:divide-slate-800">
-            {stats.monthlyWeeksBreakdown.map(w => (
-                <div key={w.start.toISOString()} className="p-4 flex justify-between items-center active:bg-slate-50 transition-colors">
-                    <div>
-                        <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                            {w.start.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })} - {w.end.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })}
-                        </p>
-                        <p className="text-sm font-bold text-slate-700 dark:text-slate-300">{w.hours.toFixed(1)} {t.hrs}</p>
-                    </div>
-                    <div className="text-right">
-                        <p className="text-lg font-black text-indigo-600 dark:text-indigo-400 leading-tight">{displayCurrency} {w.earnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
-                        <p className="text-[9px] text-slate-400 uppercase font-bold">Week Total</p>
-                    </div>
-                </div>
+          <div className="grid grid-cols-7 gap-1.5 text-center">
+            {orderedWeekdays.map((dayLabel) => (
+              <div
+                key={dayLabel}
+                className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider pb-1"
+              >
+                {dayLabel}
+              </div>
             ))}
-        </div>
-        <div className="bg-slate-800 p-6 rounded-3xl text-white shadow-xl shadow-slate-200 dark:shadow-none">
-            <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest">{pivotDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' })}</p>
-            <div className="flex justify-between items-end mt-1">
-                <h4 className="text-xl font-bold">{t.monthlyRevenue}</h4>
-                <p className="text-2xl font-black">{displayCurrency} {stats.monthlyEarnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+          </div>
+
+          <div className="space-y-2.5">
+            {stats.calendarWeeks.map((week, wIdx) => (
+              <div key={wIdx} className="space-y-1.5">
+                <div className="grid grid-cols-7 gap-1.5">
+                  {week.cells.map((cell) => {
+                    if (!cell.inPeriod) {
+                      return (
+                        <div
+                          key={cell.dateStr}
+                          className="h-14 rounded-xl bg-slate-50/40 dark:bg-slate-800/20 border border-transparent opacity-30 flex items-start justify-center pt-1.5"
+                        >
+                          <span className="text-[10px] font-semibold text-slate-300 dark:text-slate-600">
+                            {cell.date.getDate()}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    const info = cell.info;
+                    const isHoliday = Boolean(info?.hasHoliday);
+                    const hasHours = Boolean(info && info.displayHours > 0);
+                    const hasOT = Boolean(info && info.overtimeHours > 0);
+
+                    let cellClass =
+                      'bg-slate-50 dark:bg-slate-800/40 border-slate-100 dark:border-slate-800 text-slate-400 dark:text-slate-500';
+                    if (isHoliday) {
+                      cellClass =
+                        'bg-orange-50 dark:bg-orange-900/25 border-orange-200 dark:border-orange-800/60 text-orange-700 dark:text-orange-300';
+                    } else if (hasHours) {
+                      cellClass =
+                        'bg-indigo-50 dark:bg-indigo-900/30 border-indigo-200 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300';
+                    }
+
+                    return (
+                      <button
+                        type="button"
+                        key={cell.dateStr}
+                        onClick={() => setSelectedDateStr(cell.dateStr)}
+                        aria-label={formatDisplayDate(cell.dateStr, settings.dateFormat)}
+                        className={`h-14 rounded-xl border p-1 flex flex-col items-center justify-between transition-all cursor-pointer active:scale-95 hover:ring-2 ${
+                          isHoliday ? 'hover:ring-orange-400/50' : 'hover:ring-indigo-400/50'
+                        } ${cellClass}`}
+                      >
+                        <div className="w-full flex items-center justify-between px-0.5 leading-none">
+                          <span className="text-[11px] font-black">{cell.date.getDate()}</span>
+                          {hasOT && (
+                            <span className="text-[9px] leading-none" aria-label={t.overtime}>
+                              ⚡
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[9px] font-bold tracking-tight leading-none pb-0.5 whitespace-nowrap">
+                          {hasHours && info ? `${formatHours(info.displayHours)}h` : '—'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {week.totalHours > 0 && (
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 px-1">
+                    {formatHoursBreakdownLine(
+                      t.periodWeek,
+                      week.regularHours,
+                      week.overtimeHours,
+                      week.holidayHours,
+                      t.otShort,
+                      t.holiday
+                    )}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="text-xs font-black text-slate-800 dark:text-slate-100 px-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <span>{periodTotalLine}</span>
+              <span className="whitespace-nowrap">
+                · {stats.workedDays} {stats.workedDays === 1 ? t.daySingular : t.dayPlural}
+              </span>
             </div>
+          </div>
         </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 px-1">
+            <Briefcase className="w-4 h-4 text-indigo-500" />
+            <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm uppercase tracking-wide">
+              {t.dayEntries}
+            </h3>
+          </div>
+
+          {stats.periodEntries.length > 0 ? (
+            <div className="space-y-4">
+              {stats.periodEntries.map((entry) => {
+                const breakdown = calculateEarningsBreakdown(entry, settings);
+                const realElapsedHours = (entry.isHoliday && !entry.holidayWorked)
+                  ? 0
+                  : calculateWorkHours(entry, { ...settings, holidayDefaultHours: 0 }, false);
+                const roundedRange = entry.isHoliday
+                  ? {
+                      start: entry.holidayWorked ? formatDisplayTime(entry.startTime, settings.timeFormat) : '',
+                      end: entry.holidayWorked ? formatDisplayTime(entry.endTime, settings.timeFormat) : '',
+                    }
+                  : getRoundedTimeRange(entry, settings);
+
+                return (
+                  <div
+                    key={entry.id}
+                    className="bg-white dark:bg-slate-900 p-5 rounded-[28px] border border-slate-100 dark:border-slate-800 shadow-sm space-y-4"
+                  >
+                    <div className="flex justify-between items-start border-b border-slate-50 dark:border-slate-800 pb-3">
+                      <div>
+                        <p className="font-black text-slate-800 dark:text-slate-200 text-sm">
+                          {parseLocalDate(entry.date).toLocaleDateString(locale, { weekday: 'short' }).toUpperCase()},{' '}
+                          {formatDisplayDate(entry.date, settings.dateFormat)}
+                        </p>
+                        {entry.isHoliday && (
+                          <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-2 py-0.5 rounded uppercase mt-1 inline-block tracking-tighter">
+                            {entry.holidayWorked ? t.holidayWorked : t.holiday}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm font-black text-indigo-600 dark:text-indigo-400">
+                        {displayCurrency} {formatMoney(breakdown.totalPay)}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div className="bg-indigo-50 dark:bg-indigo-900/30 p-1.5 rounded-lg">
+                            <Target className="w-3.5 h-3.5 text-indigo-600" />
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                              {t.roundedTime}
+                            </p>
+                            <p className="text-sm font-black text-slate-700 dark:text-slate-300">
+                              {formatHours(breakdown.totalHours)}h{' '}
+                              <span className="text-[11px] font-bold text-indigo-500 opacity-80">
+                                ({formatDecimalToHuman(breakdown.totalHours)})
+                              </span>
+                            </p>
+                            <p className="text-[10px] font-medium text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded mt-0.5 inline-block">
+                              {entry.isHoliday && !entry.holidayWorked
+                                ? t.holiday
+                                : `${roundedRange.start} - ${roundedRange.end}`}
+                            </p>
+                          </div>
+                        </div>
+                        {!entry.isHoliday && (
+                          <div className="text-right">
+                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter mb-0.5">
+                              {t.regular}: {formatHours(breakdown.regularHours)}h (
+                              {formatDecimalToHuman(breakdown.regularHours)})
+                            </p>
+                            <p className="text-xs font-bold text-slate-500">
+                              {displayCurrency} {formatMoney(breakdown.regularPay)}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {breakdown.holidayWorkedHours > 0 && (
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <div className="bg-orange-50 dark:bg-orange-900/20 p-1.5 rounded-lg">
+                              <Umbrella className="w-3.5 h-3.5 text-orange-500" />
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                                {t.holidayWorked}
+                              </p>
+                              <p className="text-sm font-black text-slate-700 dark:text-slate-300">
+                                {formatHours(breakdown.holidayWorkedHours)}h{' '}
+                                <span className="text-[11px] font-bold text-orange-500 opacity-80">
+                                  ({formatDecimalToHuman(breakdown.holidayWorkedHours)})
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                          <p className="text-xs font-bold text-orange-600">
+                            {displayCurrency} {formatMoney(breakdown.holidayWorkedPay)}
+                          </p>
+                        </div>
+                      )}
+
+                      {breakdown.holidayPaidHours > 0 && (
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <div className="bg-orange-50 dark:bg-orange-900/20 p-1.5 rounded-lg">
+                              <Umbrella className="w-3.5 h-3.5 text-orange-500" />
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                                {t.holidayPaidLabel}
+                              </p>
+                              <p className="text-sm font-black text-slate-700 dark:text-slate-300">
+                                {formatHours(breakdown.holidayPaidHours)}h{' '}
+                                <span className="text-[11px] font-bold text-orange-500 opacity-80">
+                                  ({formatDecimalToHuman(breakdown.holidayPaidHours)})
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                          <p className="text-xs font-bold text-orange-600">
+                            {displayCurrency} {formatMoney(breakdown.holidayPaidPay)}
+                          </p>
+                        </div>
+                      )}
+
+                      {(breakdown.overtimeHours > 0 || (settings.otEnabled && !entry.isHoliday)) && (
+                        <div
+                          className={`flex items-center justify-between ${
+                            breakdown.overtimeHours > 0 ? 'opacity-100' : 'opacity-30'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <div className="bg-amber-50 dark:bg-amber-900/30 p-1.5 rounded-lg">
+                              <Zap className="w-3.5 h-3.5 text-amber-600" />
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                                {t.overtime}
+                              </p>
+                              <p className="text-sm font-black text-slate-700 dark:text-slate-300">
+                                {formatHours(breakdown.overtimeHours)}h{' '}
+                                <span className="text-[11px] font-bold text-amber-500 opacity-80">
+                                  ({formatDecimalToHuman(breakdown.overtimeHours)})
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                          <p className="text-xs font-bold text-amber-600">
+                            {displayCurrency} {formatMoney(breakdown.overtimePay)}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between opacity-60 pt-2 border-t border-slate-50 dark:border-slate-800">
+                        <div className="flex items-center gap-2">
+                          <div className="bg-slate-50 dark:bg-slate-800 p-1.5 rounded-lg">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                              {t.realTime}
+                            </p>
+                            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                              {entry.isHoliday && !entry.holidayWorked
+                                ? t.holiday
+                                : `${formatDisplayTime(entry.startTime, settings.timeFormat)} - ${formatDisplayTime(entry.endTime, settings.timeFormat)}`}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-medium text-slate-400">
+                          {formatHours(realElapsedHours)}h ({formatDecimalToHuman(realElapsedHours)})
+                        </span>
+                      </div>
+
+                      {entry.notes && (
+                        <div className="mt-1 bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
+                          <p className="text-[11px] text-slate-500 italic font-medium leading-relaxed">
+                            "{entry.notes}"
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl p-10 text-center">
+              <Briefcase className="w-10 h-10 text-slate-200 dark:text-slate-800 mx-auto mb-3" />
+              <p className="text-slate-400 text-sm font-medium">{t.noEntries}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileSpreadsheet className="w-4 h-4 text-indigo-500" />
+            <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm uppercase tracking-wide">
+              {t.summaryTitle}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopySummary}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all active:scale-95 ${
+              copied
+                ? 'bg-emerald-500 text-white shadow-sm'
+                : 'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
+            }`}
+          >
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copied ? t.copied : t.copy}</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                <th className="py-2 pr-2">{t.summaryItem}</th>
+                <th className="py-2 px-2 text-right">{t.summaryHours}</th>
+                <th className="py-2 px-2 text-right">{t.summaryRate}</th>
+                <th className="py-2 pl-2 text-right">{t.summaryAmount}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50 dark:divide-slate-800/80 text-xs">
+              {stats.summaryRows.map((row) => (
+                <tr key={row.key} className="text-slate-700 dark:text-slate-300">
+                  <td className="py-2.5 pr-2 font-semibold">{row.label}</td>
+                  <td className="py-2.5 px-2 text-right font-semibold tabular-nums">
+                    {formatHours(row.hours)}
+                  </td>
+                  <td className="py-2.5 px-2 text-right text-slate-500 dark:text-slate-400 tabular-nums">
+                    {row.rate !== null ? formatMoney(row.rate) : '—'}
+                  </td>
+                  <td className="py-2.5 pl-2 text-right font-bold tabular-nums">
+                    {formatMoney(row.pay)}
+                  </td>
+                </tr>
+              ))}
+              <tr className="border-t-2 border-slate-100 dark:border-slate-800 text-slate-900 dark:text-slate-100">
+                <td className="pt-3 pb-1 pr-2 font-black">{t.grossTotal}</td>
+                <td className="pt-3 pb-1 px-2 text-right font-black tabular-nums">
+                  {formatHours(stats.totalGrossHours)}
+                </td>
+                <td className="pt-3 pb-1 px-2 text-right font-bold text-slate-400">—</td>
+                <td className="pt-3 pb-1 pl-2 text-right font-black text-indigo-600 dark:text-indigo-400 tabular-nums">
+                  {displayCurrency} {formatMoney(stats.totalEarnings)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {manualCopyText !== null && (
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/70 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                {t.manualCopyHint}
+              </p>
+              <button
+                type="button"
+                onClick={() => setManualCopyText(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              ref={manualTextareaRef}
+              readOnly
+              rows={5}
+              value={manualCopyText}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full text-[11px] font-mono bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 outline-none"
+            />
+          </div>
+        )}
       </div>
 
-      {/* Mover Relatório por Período para o final (Última Informação) */}
-      <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-6">
-        <div className="flex items-center gap-2 px-1">
-          <Filter className="w-4 h-4 text-indigo-500" />
-          <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm uppercase tracking-wide">{t.periodReport}</h3>
-        </div>
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-1">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.startDate}</label>
-            <input 
-              type="date" 
-              className="w-full bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-100 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-semibold text-slate-700 dark:text-slate-200" 
-              value={customStart} 
-              onChange={(e) => setCustomStart(e.target.value)} 
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.endDate}</label>
-            <input 
-              type="date" 
-              className="w-full bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-100 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-semibold text-slate-700 dark:text-slate-200" 
-              value={customEnd} 
-              onChange={(e) => setCustomEnd(e.target.value)} 
-            />
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3 pt-2">
-            <div className="bg-indigo-50 dark:bg-indigo-900/20 p-4 rounded-2xl border border-indigo-100/50 dark:border-indigo-800/50">
-                <p className="text-[9px] font-bold text-indigo-500 uppercase tracking-widest">{t.totalPeriodHours}</p>
-                <p className="text-lg font-black text-indigo-700 dark:text-indigo-400">{stats.customTotalHours.toFixed(1)}h</p>
-            </div>
-            <div className="bg-emerald-50 dark:bg-emerald-900/20 p-4 rounded-2xl border border-emerald-100/50 dark:border-emerald-800/50">
-                <p className="text-[9px] font-bold text-emerald-500 uppercase tracking-widest">{t.totalPeriodEarnings}</p>
-                <p className="text-lg font-black text-emerald-700 dark:text-emerald-400">{displayCurrency} {stats.customTotalEarnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
-            </div>
-        </div>
-      </div>
+      <CalendarDayModal
+        dateStr={selectedDateStr}
+        entries={entries}
+        settings={settings}
+        onClose={() => setSelectedDateStr(null)}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onAddForDate={onAddForDate}
+      />
     </div>
   );
 };

@@ -77,7 +77,7 @@ const CollapsibleSection: React.FC<{
 };
 
 const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate, onImport }) => {
-  const t = translations[settings.language || 'en'];
+  const t = translations[settings.language] || translations.en;
   const is12h = settings.timeFormat === '12h';
   
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
@@ -109,10 +109,11 @@ const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate
   const exportCSV = () => {
     const headers = ['Date', 'Start Time', 'End Time', 'Lunch Start', 'Lunch End', 'Total Hours', 'Rate', 'Earnings', 'Notes', 'Holiday'];
     const rows = entries.map(e => {
-      const hours = calculateWorkHours(e, settings);
+      const hours = calculateWorkHours(e, settings, true);
+      const rate = Number(e.hourlyRate ?? settings.hourlyRate) || 0;
       const earnings = calculateEarnings(e, settings);
       const escapedNotes = `"${(e.notes || '').replace(/"/g, '""')}"`;
-      return [e.date, e.startTime, e.endTime, e.lunchStart, e.lunchEnd, hours.toFixed(2), e.hourlyRate ?? settings.hourlyRate, earnings.toFixed(2), escapedNotes, e.isHoliday].join(',');
+      return [e.date, e.startTime, e.endTime, e.lunchStart, e.lunchEnd, hours.toFixed(2), rate.toFixed(2), earnings.toFixed(2), escapedNotes, e.isHoliday].join(',');
     });
     const csvContent = [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });

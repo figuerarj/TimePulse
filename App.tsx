@@ -26,9 +26,10 @@ const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(storageService.getSettings());
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
+  const [defaultEntryDate, setDefaultEntryDate] = useState<string | undefined>(undefined);
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
-  const t = translations[settings.language || 'en'];
+  const t = translations[settings.language] || translations.en;
 
   useEffect(() => {
     const loadedEntries = storageService.getEntries();
@@ -58,16 +59,20 @@ const App: React.FC = () => {
     newEntries.sort((a, b) => {
       const dateCompare = new Date(b.date + 'T12:00:00').getTime() - new Date(a.date + 'T12:00:00').getTime();
       if (dateCompare !== 0) return dateCompare;
-      return b.startTime.localeCompare(a.startTime);
+      return (b.startTime || '').localeCompare(a.startTime || '');
     });
     
     setEntries(newEntries);
     storageService.saveEntries(newEntries);
+    const shouldRedirectHome = existingIndex < 0 && !defaultEntryDate;
     setIsAddModalOpen(false);
     setEditingEntry(null);
+    setDefaultEntryDate(undefined);
     
-    // UX Improvement: Redirect to home after saving
-    setActiveView('dashboard');
+    // UX Improvement: Redirect to home after saving a quick new entry
+    if (shouldRedirectHome) {
+      setActiveView('dashboard');
+    }
   };
 
   const handleDeleteEntry = (id: string) => {
@@ -91,6 +96,7 @@ const App: React.FC = () => {
 
   const openAddModal = () => {
     setEditingEntry(null);
+    setDefaultEntryDate(undefined);
     setIsAddModalOpen(true);
   };
 
@@ -117,7 +123,23 @@ const App: React.FC = () => {
           />
         );
       case 'stats':
-        return <StatsView entries={entries} settings={settings} />;
+        return (
+          <StatsView
+            entries={entries}
+            settings={settings}
+            onEdit={(e) => {
+              setDefaultEntryDate(undefined);
+              setEditingEntry(e);
+              setIsAddModalOpen(true);
+            }}
+            onDelete={handleDeleteEntry}
+            onAddForDate={(dateStr) => {
+              setEditingEntry(null);
+              setDefaultEntryDate(dateStr);
+              setIsAddModalOpen(true);
+            }}
+          />
+        );
       case 'settings':
         return (
           <SettingsView 
@@ -183,10 +205,11 @@ const App: React.FC = () => {
       {isAddModalOpen && (
         <AddEntryModal 
           isOpen={isAddModalOpen} 
-          onClose={() => { setIsAddModalOpen(false); setEditingEntry(null); }}
+          onClose={() => { setIsAddModalOpen(false); setEditingEntry(null); setDefaultEntryDate(undefined); }}
           onSave={handleSaveEntry}
           settings={settings}
           initialData={editingEntry || undefined}
+          defaultDate={defaultEntryDate}
         />
       )}
 

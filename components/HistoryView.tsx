@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { TimeEntry, AppSettings } from '../types';
-import { calculateWorkHours, formatDisplayDate, formatDisplayTime, calculateOvertimeMinutes, calculateEarnings, getRoundedTimeRange, formatDecimalToHuman } from '../utils/timeUtils';
+import { calculateWorkHours, formatDisplayDate, formatDisplayTime, calculateEarnings, calculateEarningsBreakdown, getRoundedTimeRange, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
 import { translations } from '../utils/translations';
-import { Edit2, Trash2, Search, DollarSign, Calendar, TrendingUp, Clock, Zap, Target } from 'lucide-react';
+import { Edit2, Trash2, Search, DollarSign, Calendar, TrendingUp, Clock, Zap, Target, Umbrella } from 'lucide-react';
 
 interface HistoryViewProps {
   entries: TimeEntry[];
@@ -14,11 +14,11 @@ interface HistoryViewProps {
 
 const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, onDelete, onAdd }) => {
   const [search, setSearch] = useState('');
-  const t = translations[settings.language || 'en'];
+  const t = translations[settings.language] || translations.en;
   const displayCurrency = (settings.currency || '').toUpperCase();
 
   const filteredEntries = entries.filter(e => 
-    e.date.includes(search) || e.notes.toLowerCase().includes(search.toLowerCase())
+    (e.date || '').includes(search) || (e.notes || '').toLowerCase().includes(search.toLowerCase())
   );
 
   const getStartOfWeek = (date: string) => {
@@ -85,21 +85,16 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
             <h3 className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest px-1 capitalize">{month}</h3>
             <div className="space-y-4">
               {monthEntries.map((entry, index) => {
-                const totalRoundedHours = calculateWorkHours(entry, settings, true);
-                const otMinutes = calculateOvertimeMinutes(entry, settings);
-                const otHours = otMinutes / 60;
-                const regularHours = Math.max(0, totalRoundedHours - otHours);
-                
-                const realElapsedHours = calculateWorkHours(entry, settings, false);
-                const roundedRange = getRoundedTimeRange(entry, settings);
-
-                const baseRate = entry.hourlyRate ?? settings.hourlyRate;
-                const effectiveRate = (entry.isHoliday && entry.holidayWorked) ? baseRate * settings.holidayRateMultiplier : baseRate;
-                const otRate = effectiveRate * (settings.otRateMultiplier || 1.5);
-
-                const regularPay = regularHours * effectiveRate;
-                const otPay = otHours * otRate;
-                const totalEarnings = regularPay + otPay;
+                const breakdown = calculateEarningsBreakdown(entry, settings);
+                const realElapsedHours = (entry.isHoliday && !entry.holidayWorked)
+                  ? 0
+                  : calculateWorkHours(entry, { ...settings, holidayDefaultHours: 0 }, false);
+                const roundedRange = entry.isHoliday
+                  ? {
+                      start: entry.holidayWorked ? formatDisplayTime(entry.startTime, settings.timeFormat) : '',
+                      end: entry.holidayWorked ? formatDisplayTime(entry.endTime, settings.timeFormat) : ''
+                    }
+                  : getRoundedTimeRange(entry, settings);
 
                 const locale = settings.language === 'pt' ? 'pt-BR' : 'en-US';
                 const currentWeek = getStartOfWeek(entry.date);
@@ -122,10 +117,10 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
                         <div className="flex justify-between px-4 bg-indigo-50 dark:bg-indigo-950/30 py-3 rounded-2xl border border-indigo-100 dark:border-indigo-900/50">
                           <p className="text-xs font-black text-indigo-700 dark:text-indigo-400 flex items-center gap-1">
                              <TrendingUp className="w-3 h-3" />
-                             {displayCurrency} {weekStats.earnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                             {displayCurrency} {formatMoney(weekStats.earnings)}
                           </p>
                           <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">
-                             {weekStats.hours.toFixed(1)}h ({formatDecimalToHuman(weekStats.hours)}) Total
+                             {formatHours(weekStats.hours)}h ({formatDecimalToHuman(weekStats.hours)}) Total
                           </p>
                         </div>
                       </div>
@@ -177,21 +172,57 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
                                 <div>
                                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{t.roundedTime}</p>
                                     <p className="text-sm font-black text-slate-700 dark:text-slate-300">
-                                      {totalRoundedHours.toFixed(1)}h <span className="text-[11px] font-bold text-indigo-500 opacity-80">({formatDecimalToHuman(totalRoundedHours)})</span>
+                                      {formatHours(breakdown.totalHours)}h <span className="text-[11px] font-bold text-indigo-500 opacity-80">({formatDecimalToHuman(breakdown.totalHours)})</span>
                                     </p>
                                     <p className="text-[10px] font-medium text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded mt-0.5 inline-block">
-                                        {roundedRange.start} - {roundedRange.end}
+                                        {entry.isHoliday && !entry.holidayWorked ? t.holiday : `${roundedRange.start} - ${roundedRange.end}`}
                                     </p>
                                 </div>
                             </div>
                             <div className="text-right">
-                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter mb-0.5">{t.regular}: {regularHours.toFixed(1)}h ({formatDecimalToHuman(regularHours)})</p>
-                                <p className="text-xs font-bold text-slate-500">{displayCurrency} {totalEarnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                                {!entry.isHoliday && (
+                                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter mb-0.5">{t.regular}: {formatHours(breakdown.regularHours)}h ({formatDecimalToHuman(breakdown.regularHours)})</p>
+                                )}
+                                <p className="text-xs font-bold text-slate-500">{displayCurrency} {formatMoney(breakdown.totalPay)}</p>
                             </div>
                         </div>
 
-                        {(otHours > 0 || settings.otEnabled) && (
-                            <div className={`flex items-center justify-between ${otHours > 0 ? 'opacity-100' : 'opacity-30'}`}>
+                        {breakdown.holidayWorkedHours > 0 && (
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <div className="bg-orange-50 dark:bg-orange-900/20 p-1.5 rounded-lg">
+                                        <Umbrella className="w-3.5 h-3.5 text-orange-500" />
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{t.holidayWorked}</p>
+                                        <p className="text-sm font-black text-slate-700 dark:text-slate-300">
+                                          {formatHours(breakdown.holidayWorkedHours)}h <span className="text-[11px] font-bold text-orange-500 opacity-80">({formatDecimalToHuman(breakdown.holidayWorkedHours)})</span>
+                                        </p>
+                                    </div>
+                                </div>
+                                <p className="text-xs font-bold text-orange-600">{displayCurrency} {formatMoney(breakdown.holidayWorkedPay)}</p>
+                            </div>
+                        )}
+
+                        {breakdown.holidayPaidHours > 0 && (
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <div className="bg-orange-50 dark:bg-orange-900/20 p-1.5 rounded-lg">
+                                        <Umbrella className="w-3.5 h-3.5 text-orange-500" />
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{t.holidayPaidLabel}</p>
+                                        <p className="text-sm font-black text-slate-700 dark:text-slate-300">
+                                          {formatHours(breakdown.holidayPaidHours)}h <span className="text-[11px] font-bold text-orange-500 opacity-80">({formatDecimalToHuman(breakdown.holidayPaidHours)})</span>
+                                        </p>
+                                    </div>
+                                </div>
+                                <p className="text-xs font-bold text-orange-600">{displayCurrency} {formatMoney(breakdown.holidayPaidPay)}</p>
+                            </div>
+                        )}
+
+                        {(breakdown.overtimeHours > 0 || (settings.otEnabled && !entry.isHoliday)) && (
+                            <div className={`flex items-center justify-between ${breakdown.overtimeHours > 0 ? 'opacity-100' : 'opacity-30'}`}>
                                 <div className="flex items-center gap-2">
                                     <div className="bg-amber-50 dark:bg-amber-900/30 p-1.5 rounded-lg">
                                         <Zap className="w-3.5 h-3.5 text-amber-600" />
@@ -199,11 +230,11 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
                                     <div>
                                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{t.overtime}</p>
                                         <p className="text-sm font-black text-slate-700 dark:text-slate-300">
-                                          {otHours.toFixed(1)}h <span className="text-[11px] font-bold text-amber-500 opacity-80">({formatDecimalToHuman(otHours)})</span>
+                                          {formatHours(breakdown.overtimeHours)}h <span className="text-[11px] font-bold text-amber-500 opacity-80">({formatDecimalToHuman(breakdown.overtimeHours)})</span>
                                         </p>
                                     </div>
                                 </div>
-                                <p className="text-xs font-bold text-amber-600">{displayCurrency} {otPay.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                                <p className="text-xs font-bold text-amber-600">{displayCurrency} {formatMoney(breakdown.overtimePay)}</p>
                             </div>
                         )}
 
@@ -215,11 +246,11 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
                                 <div>
                                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{t.realTime}</p>
                                     <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                                        {formatDisplayTime(entry.startTime, settings.timeFormat)} - {formatDisplayTime(entry.endTime, settings.timeFormat)}
+                                        {entry.isHoliday && !entry.holidayWorked ? t.holiday : `${formatDisplayTime(entry.startTime, settings.timeFormat)} - ${formatDisplayTime(entry.endTime, settings.timeFormat)}`}
                                     </p>
                                 </div>
                             </div>
-                            <span className="text-[10px] font-medium text-slate-400">{realElapsedHours.toFixed(1)}h ({formatDecimalToHuman(realElapsedHours)})</span>
+                            <span className="text-[10px] font-medium text-slate-400">{formatHours(realElapsedHours)}h ({formatDecimalToHuman(realElapsedHours)})</span>
                         </div>
 
                         {entry.notes && (

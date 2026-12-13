@@ -1,6 +1,6 @@
 import React from 'react';
 import { TimeEntry, AppSettings } from '../types';
-import { calculateWorkHours, calculateEarnings, getLocalDateString, calculateOvertimeMinutes, getRoundedTimeRange, formatDisplayTime, formatDecimalToHuman } from '../utils/timeUtils';
+import { calculateWorkHours, calculateEarnings, getLocalDateString, calculateOvertimeMinutes, getRoundedTimeRange, formatDisplayTime, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
 import { translations } from '../utils/translations';
 import { TrendingUp, Clock, Calendar, Briefcase, PlusCircle, Umbrella, Target, Wallet, ArrowUpRight, Zap } from 'lucide-react';
 
@@ -13,7 +13,7 @@ interface DashboardProps {
 }
 
 const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, onSeeAll, onStatsClick }) => {
-  const t = translations[settings.language || 'en'];
+  const t = translations[settings.language] || translations.en;
   const displayCurrency = (settings.currency || '').toUpperCase();
 
   const stats = React.useMemo(() => {
@@ -28,7 +28,7 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
     const weekEntries = entries.filter(e => new Date(e.date + 'T12:00:00') >= weekStart);
     
     const totalWeekHours = weekEntries.reduce((acc, curr) => 
-      acc + calculateWorkHours(curr, settings, false), 0
+      acc + calculateWorkHours(curr, settings, true), 0
     );
 
     const totalOvertimeMin = weekEntries.reduce((acc, curr) => 
@@ -87,16 +87,16 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
               <div>
                   <h3 className="text-4xl font-black mt-1 tracking-tight drop-shadow-sm">
                     <span className="text-xl font-medium opacity-70 mr-1.5">{displayCurrency}</span>
-                    {stats.earnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {formatMoney(stats.earnings)}
                   </h3>
                   <div className="flex items-center gap-2 mt-2">
                     <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-bold backdrop-blur-sm border border-white/10">
-                      {stats.weekHours.toFixed(1)}h ({formatDecimalToHuman(stats.weekHours)})
+                      {formatHours(stats.weekHours)}h ({formatDecimalToHuman(stats.weekHours)})
                     </span>
                     {stats.weekOT > 0 && (
                       <span className="px-2 py-0.5 rounded-full bg-amber-500/30 text-[10px] font-black backdrop-blur-sm border border-amber-400/30 flex items-center gap-1">
                         <Zap className="w-2 h-2" />
-                        {stats.weekOT.toFixed(1)}h ({formatDecimalToHuman(stats.weekOT)})
+                        {formatHours(stats.weekOT)}h ({formatDecimalToHuman(stats.weekOT)})
                       </span>
                     )}
                     <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-bold backdrop-blur-sm border border-white/10">
@@ -138,7 +138,7 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
         <StatSmallCard 
           icon={<Calendar className="w-5 h-5 text-indigo-600" />} 
           label={t.avgDaily} 
-          value={`${(stats.weekHours / (stats.activeDays || 1)).toFixed(1)}h`} 
+          value={`${formatHours(stats.weekHours / (stats.activeDays || 1))}h`} 
           bgColor="bg-white dark:bg-slate-900" 
           subValue={formatDecimalToHuman(stats.weekHours / (stats.activeDays || 1))}
         />
@@ -182,19 +182,19 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
                     </p>
                     <span className="w-1 h-1 rounded-full bg-slate-300"></span>
                     <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
-                      {workHours.toFixed(1)}h ({formatDecimalToHuman(workHours)})
+                      {formatHours(workHours)}h ({formatDecimalToHuman(workHours)})
                     </p>
                     {otHours > 0 && (
                       <span className="flex items-center gap-0.5 text-[9px] font-black text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-1 rounded">
                         <Zap className="w-2 h-2" />
-                        {otHours.toFixed(1)}h
+                        {formatHours(otHours)}h
                       </span>
                     )}
                   </div>
                 </div>
                 <div className="text-right">
                     <p className="text-xs font-black text-slate-700 dark:text-slate-300">
-                        {displayCurrency} {calculateEarnings(entry, settings).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        {displayCurrency} {formatMoney(calculateEarnings(entry, settings))}
                     </p>
                     {settings.roundingEnabled && !entry.isHoliday && (
                       <p className="text-[8px] font-bold text-indigo-500 uppercase tracking-tighter opacity-70 group-hover/entry:opacity-100 transition-opacity">Payroll</p>

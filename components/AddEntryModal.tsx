@@ -11,10 +11,11 @@ interface AddEntryModalProps {
   onSave: (entry: TimeEntry) => void;
   settings: AppSettings;
   initialData?: TimeEntry;
+  defaultDate?: string;
 }
 
-const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, settings, initialData }) => {
-  const t = translations[settings.language || 'en'];
+const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, settings, initialData, defaultDate }) => {
+  const t = translations[settings.language] || translations.en;
   const is12h = settings.timeFormat === '12h';
   const [error, setError] = useState<string | null>(null);
 
@@ -22,7 +23,7 @@ const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, 
 
   const [formData, setFormData] = useState<Partial<TimeEntry>>({
     id: '',
-    date: getLocalDateString(),
+    date: defaultDate || getLocalDateString(),
     startTime: settings.defaultStartTime,
     endTime: settings.defaultEndTime,
     scheduledStartTime: settings.defaultStartTime,
@@ -51,12 +52,13 @@ const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, 
         holidayPay: initialData.holidayPay || false,
         holidayWorked: initialData.holidayWorked || false
       });
+      setShowHolidayOptions(Boolean(initialData.isHoliday));
     } else {
         const smartLunch = getSmartLunchTime(settings.defaultStartTime, settings.defaultEndTime);
         setFormData(prev => ({
             ...prev,
             id: '',
-            date: getLocalDateString(),
+            date: defaultDate || getLocalDateString(),
             startTime: settings.defaultStartTime,
             endTime: settings.defaultEndTime,
             scheduledStartTime: settings.defaultStartTime,
@@ -74,14 +76,14 @@ const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, 
         }));
         setShowHolidayOptions(false);
     }
-  }, [initialData, settings]);
+  }, [initialData, settings, defaultDate]);
 
   const toggleHoliday = () => {
     const newIsHoliday = !formData.isHoliday;
     setFormData({
       ...formData,
       isHoliday: newIsHoliday,
-      holidayPay: newIsHoliday ? formData.holidayPay : false,
+      holidayPay: newIsHoliday ? true : false,
       holidayWorked: newIsHoliday ? formData.holidayWorked : false
     });
     setShowHolidayOptions(newIsHoliday);

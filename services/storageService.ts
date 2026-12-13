@@ -31,8 +31,13 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 export const storageService = {
   getEntries: (): TimeEntry[] => {
-    const data = localStorage.getItem(KEYS.ENTRIES);
-    return data ? JSON.parse(data) : [];
+    try {
+      const data = localStorage.getItem(KEYS.ENTRIES);
+      const parsed = data ? JSON.parse(data) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   },
   
   saveEntries: (entries: TimeEntry[]) => {
@@ -40,10 +45,14 @@ export const storageService = {
   },
   
   getSettings: (): AppSettings => {
-    const data = localStorage.getItem(KEYS.SETTINGS);
-    const parsed = data ? JSON.parse(data) : DEFAULT_SETTINGS;
-    // Merge to ensure new fields (otEnabled, etc) exist
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    try {
+      const data = localStorage.getItem(KEYS.SETTINGS);
+      const parsed = data ? JSON.parse(data) : {};
+      // Merge to ensure new fields (otEnabled, etc) exist
+      return { ...DEFAULT_SETTINGS, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
   },
   
   saveSettings: (settings: AppSettings) => {
