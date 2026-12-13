@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { TimeEntry, AppSettings } from '../types';
-import { calculateWorkHours, calculateEarnings, getLocalDateString, calculateOvertimeMinutes, getRoundedTimeRange, formatDisplayTime, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
+import { calculateWorkHours, calculateEarnings, calculateOvertimeMinutes, getRoundedTimeRange, formatDisplayTime, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
+import { getWeekPayDates } from '../utils/periodUtils';
 import { translations } from '../utils/translations';
-import { TrendingUp, Clock, Calendar, Briefcase, PlusCircle, Umbrella, Target, Wallet, ArrowUpRight, Zap } from 'lucide-react';
+import { Clock, Calendar, Briefcase, PlusCircle, Umbrella, Wallet, ArrowUpRight, Zap } from 'lucide-react';
+import CalendarDayModal from './CalendarDayModal';
 
 interface DashboardProps {
   entries: TimeEntry[];
@@ -10,15 +12,17 @@ interface DashboardProps {
   onAddClick: () => void;
   onSeeAll: () => void;
   onStatsClick: () => void;
+  onEdit?: (entry: TimeEntry) => void;
+  onDelete?: (id: string) => void;
+  onAddForDate?: (dateStr: string) => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, onSeeAll, onStatsClick }) => {
+const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, onSeeAll, onStatsClick, onEdit, onDelete, onAddForDate }) => {
+  const [selectedDateStr, setSelectedDateStr] = useState<string | null>(null);
   const t = translations[settings.language] || translations.en;
   const displayCurrency = (settings.currency || '').toUpperCase();
 
   const stats = React.useMemo(() => {
-    const today = getLocalDateString();
-    
     const now = new Date();
     const dayOfWeek = now.getDay();
     const diff = now.getDate() - dayOfWeek;
@@ -45,7 +49,11 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
     const weekRange = `${t.week} ${formatDate(weekStart)} - ${formatDate(weekEnd)}`;
 
     const recentActivity = entries.slice(0, 3);
-    const goalProgress = Math.min(100, (totalWeekHours / (settings.weeklyGoalHours || 40)) * 100);
+    const goalHours = Number(settings.weeklyGoalHours) > 0 ? Number(settings.weeklyGoalHours) : 40;
+    const goalProgress = Math.min(100, (totalWeekHours / goalHours) * 100);
+    const goalPercent = Math.round((totalWeekHours / goalHours) * 100);
+    const remainingHours = Math.max(0, goalHours - totalWeekHours);
+    const payDates = getWeekPayDates(weekStart, settings);
 
     return {
       weekHours: totalWeekHours,
@@ -54,9 +62,17 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
       activeDays: new Set(weekEntries.map(e => e.date)).size,
       weekRange,
       recentActivity,
-      goalProgress
+      goalHours,
+      goalProgress,
+      goalPercent,
+      remainingHours,
+      payDates
     };
   }, [entries, settings, t]);
+
+  const locale = settings.language === 'pt' ? 'pt-BR' : 'en-US';
+  const formatPayDate = (date: Date) =>
+    date.toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' });
 
   return (
     <div className="p-6 space-y-6">
@@ -112,10 +128,21 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
               </button>
             </div>
             
-            <div className="mt-8 relative z-10">
+            {stats.payDates.length > 0 && (
+              <div className="mt-3 relative z-10 flex items-center gap-1.5 text-[11px] font-bold text-indigo-100/90">
+                <Calendar className="w-3.5 h-3.5 text-indigo-200 flex-shrink-0" />
+                <span>
+                  {t.payDateLabel}: {stats.payDates.map(formatPayDate).join(' · ')} {t.payDateEst}
+                </span>
+              </div>
+            )}
+
+            <div className={`${stats.payDates.length > 0 ? 'mt-6' : 'mt-8'} relative z-10`}>
               <div className="flex justify-between items-end mb-2">
                 <p className="text-[10px] font-bold text-indigo-100/80 uppercase tracking-widest">{t.goalProgress}</p>
-                <p className="text-xs font-black">{stats.goalProgress.toFixed(0)}%</p>
+                <p className="text-xs font-black">
+                  {formatHours(stats.weekHours)}h / {formatHours(stats.goalHours)}h · {stats.goalPercent}%
+                </p>
               </div>
               <div className="h-2.5 w-full bg-black/20 rounded-full overflow-hidden backdrop-blur-sm p-0.5">
                 <div 
@@ -123,25 +150,13 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
                   style={{ width: `${stats.goalProgress}%` }}
                 ></div>
               </div>
+              <p className="text-[10px] font-bold text-indigo-100/80 mt-1.5 text-right">
+                {stats.remainingHours >= 0.005
+                  ? `${formatHours(stats.remainingHours)}h ${t.remaining}`
+                  : t.goalReached}
+              </p>
             </div>
         </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <StatSmallCard 
-          icon={<Target className="w-5 h-5 text-indigo-600" />} 
-          label={t.weeklyGoal} 
-          value={`${settings.weeklyGoalHours}h`} 
-          bgColor="bg-white dark:bg-slate-900" 
-          subValue={`${formatDecimalToHuman(Math.max(0, settings.weeklyGoalHours - stats.weekHours))} remaining`}
-        />
-        <StatSmallCard 
-          icon={<Calendar className="w-5 h-5 text-indigo-600" />} 
-          label={t.avgDaily} 
-          value={`${formatHours(stats.weekHours / (stats.activeDays || 1))}h`} 
-          bgColor="bg-white dark:bg-slate-900" 
-          subValue={formatDecimalToHuman(stats.weekHours / (stats.activeDays || 1))}
-        />
       </div>
 
       <div className="space-y-4">
@@ -166,7 +181,15 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
               return (
               <div 
                 key={entry.id} 
-                onClick={onSeeAll}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedDateStr(entry.date)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedDateStr(entry.date);
+                  }
+                }}
                 className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center gap-4 shadow-sm hover:shadow-md transition-all active:scale-[0.98] group/entry cursor-pointer hover:border-indigo-200 dark:hover:border-indigo-900/50"
               >
                 <div className={`p-3 rounded-xl border transition-colors ${entry.isHoliday ? 'bg-orange-50 border-orange-100 dark:bg-orange-900/20 dark:border-orange-800' : 'bg-slate-50 dark:bg-slate-800 border-slate-100 dark:border-slate-700 group-hover/entry:bg-indigo-50 dark:group-hover/entry:bg-indigo-950/30 group-hover/entry:border-indigo-100 dark:group-hover/entry:border-indigo-900/40'}`}>
@@ -210,23 +233,18 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
           )}
         </div>
       </div>
+
+      <CalendarDayModal
+        dateStr={selectedDateStr}
+        entries={entries}
+        settings={settings}
+        onClose={() => setSelectedDateStr(null)}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onAddForDate={onAddForDate}
+      />
     </div>
   );
 };
-
-const StatSmallCard: React.FC<{ icon: React.ReactNode, label: string, value: string, bgColor: string, subValue?: string }> = ({ icon, label, value, bgColor, subValue }) => (
-  <div className={`${bgColor} p-5 rounded-[24px] flex flex-col gap-2 shadow-sm border border-slate-100 dark:border-slate-800 hover:shadow-md transition-shadow`}>
-    <div className="flex justify-between items-start">
-      <div className="bg-indigo-50 dark:bg-indigo-900/20 p-2 rounded-lg">
-        {icon}
-      </div>
-    </div>
-    <div>
-      <p className="text-slate-400 dark:text-slate-500 text-[10px] font-black uppercase tracking-widest">{label}</p>
-      <p className="text-xl font-black text-slate-800 dark:text-slate-100 tracking-tight">{value}</p>
-      {subValue && <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 font-bold">{subValue}</p>}
-    </div>
-  </div>
-);
 
 export default Dashboard;

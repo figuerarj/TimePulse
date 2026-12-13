@@ -26,7 +26,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   clockOutRoundingMinutes: 14,
   otEnabled: true,
   otThresholdMinutes: 15,
-  otRateMultiplier: 1.5
+  otRateMultiplier: 1.5,
+  payFrequency: 'biweekly',
+  payPeriodStartDate: '',
+  payPeriodPayDate: ''
 };
 
 export const storageService = {

@@ -1,3 +1,5 @@
+import { AppSettings, PayFrequency } from '../types';
+
 export type StatsPeriodType = 'day' | 'week' | 'biweekly' | 'month';
 
 export const WEEK_START_DAY = 0; // 0 = Sunday
@@ -11,6 +13,13 @@ export interface PeriodRange {
   startStr: string;
   endStr: string;
 }
+
+export const isValidIsoDate = (value?: string): value is string => {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const parsed = new Date(y, m - 1, d);
+  return parsed.getFullYear() === y && parsed.getMonth() === m - 1 && parsed.getDate() === d;
+};
 
 export const parseLocalDate = (dateStr: string): Date => {
   const [year, month, day] = dateStr.split('-').map(Number);
@@ -38,7 +47,18 @@ const toEndOfLocalDay = (date: Date): Date => {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
 };
 
-export const getPeriodRange = (periodType: StatsPeriodType, pivotDate: Date): PeriodRange => {
+export const getBiweeklyAnchorDate = (settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate'>): string => {
+  if (settings.payFrequency === 'biweekly' && isValidIsoDate(settings.payPeriodStartDate)) {
+    return settings.payPeriodStartDate;
+  }
+  return BIWEEKLY_ANCHOR_DATE;
+};
+
+export const getPeriodRange = (
+  periodType: StatsPeriodType,
+  pivotDate: Date,
+  biweeklyAnchorDate: string = BIWEEKLY_ANCHOR_DATE
+): PeriodRange => {
   const base = new Date(pivotDate.getFullYear(), pivotDate.getMonth(), pivotDate.getDate(), 0, 0, 0, 0);
   let start: Date;
   let endDay: Date;
@@ -56,7 +76,8 @@ export const getPeriodRange = (periodType: StatsPeriodType, pivotDate: Date): Pe
       break;
     }
     case 'biweekly': {
-      const anchor = parseLocalDate(BIWEEKLY_ANCHOR_DATE);
+      const anchorStr = isValidIsoDate(biweeklyAnchorDate) ? biweeklyAnchorDate : BIWEEKLY_ANCHOR_DATE;
+      const anchor = parseLocalDate(anchorStr);
       const diffDays = getCalendarDayDiff(anchor, base);
       const cycleIndex = Math.floor(diffDays / 14);
       start = addLocalDays(anchor, cycleIndex * 14);
@@ -123,7 +144,7 @@ export const getCalendarWeeks = (
   let gridStart = range.start;
   let gridEnd = parseLocalDate(range.endStr);
 
-  if (periodType === 'month') {
+  if (periodType === 'month' || periodType === 'biweekly') {
     const leadingDays = (range.start.getDay() - WEEK_START_DAY + 7) % 7;
     gridStart = addLocalDays(range.start, -leadingDays);
     const trailingDays = (WEEK_START_DAY + 6 - gridEnd.getDay() + 7) % 7;
@@ -148,4 +169,121 @@ export const getCalendarWeeks = (
   }
 
   return weeks;
+};
+
+export interface PayPeriodBounds {
+  start: Date;
+  end: Date;
+  startStr: string;
+  endStr: string;
+}
+
+export const getPayPeriodForDate = (
+  targetDate: Date,
+  frequency: PayFrequency,
+  anchorStartDate: Date
+): PayPeriodBounds => {
+  const base = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), 0, 0, 0, 0);
+  let start: Date;
+  let end: Date;
+
+  switch (frequency) {
+    case 'weekly': {
+      const diffDays = getCalendarDayDiff(anchorStartDate, base);
+      const cycleIndex = Math.floor(diffDays / 7);
+      start = addLocalDays(anchorStartDate, cycleIndex * 7);
+      end = addLocalDays(start, 6);
+      break;
+    }
+    case 'biweekly': {
+      const diffDays = getCalendarDayDiff(anchorStartDate, base);
+      const cycleIndex = Math.floor(diffDays / 14);
+      start = addLocalDays(anchorStartDate, cycleIndex * 14);
+      end = addLocalDays(start, 13);
+      break;
+    }
+    case 'semimonthly': {
+      const year = base.getFullYear();
+      const month = base.getMonth();
+      if (base.getDate() <= 15) {
+        start = new Date(year, month, 1, 0, 0, 0, 0);
+        end = new Date(year, month, 15, 0, 0, 0, 0);
+      } else {
+        start = new Date(year, month, 16, 0, 0, 0, 0);
+        end = new Date(year, month + 1, 0, 0, 0, 0, 0);
+      }
+      break;
+    }
+    case 'monthly': {
+      start = new Date(base.getFullYear(), base.getMonth(), 1, 0, 0, 0, 0);
+      end = new Date(base.getFullYear(), base.getMonth() + 1, 0, 0, 0, 0, 0);
+      break;
+    }
+  }
+
+  return {
+    start,
+    end,
+    startStr: toLocalDateString(start),
+    endStr: toLocalDateString(end),
+  };
+};
+
+export interface PayScheduleSummary {
+  frequency: PayFrequency;
+  anchorDate: Date;
+  refPeriod: PayPeriodBounds;
+  refPayDate: Date;
+  offsetDays: number;
+}
+
+export const getPayScheduleSummary = (
+  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate'>
+): PayScheduleSummary | null => {
+  const frequency = settings.payFrequency;
+  if (!frequency) return null;
+  if (!isValidIsoDate(settings.payPeriodStartDate) || !isValidIsoDate(settings.payPeriodPayDate)) {
+    return null;
+  }
+
+  const anchorDate = parseLocalDate(settings.payPeriodStartDate);
+  const refPayDate = parseLocalDate(settings.payPeriodPayDate);
+  const refPeriod = getPayPeriodForDate(anchorDate, frequency, anchorDate);
+  const offsetDays = getCalendarDayDiff(refPeriod.end, refPayDate);
+
+  return {
+    frequency,
+    anchorDate,
+    refPeriod,
+    refPayDate,
+    offsetDays,
+  };
+};
+
+export const getWeekPayDates = (
+  weekStart: Date,
+  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate'>
+): Date[] => {
+  const schedule = getPayScheduleSummary(settings);
+  if (!schedule) return [];
+
+  const seenPeriodStarts = new Set<string>();
+  const seenPayDateStrs = new Set<string>();
+  const payDates: Date[] = [];
+
+  for (let i = 0; i < 7; i++) {
+    const day = addLocalDays(weekStart, i);
+    const period = getPayPeriodForDate(day, schedule.frequency, schedule.anchorDate);
+    if (!seenPeriodStarts.has(period.startStr)) {
+      seenPeriodStarts.add(period.startStr);
+      const payDate = addLocalDays(period.end, schedule.offsetDays);
+      const payDateStr = toLocalDateString(payDate);
+      if (!seenPayDateStrs.has(payDateStr)) {
+        seenPayDateStrs.add(payDateStr);
+        payDates.push(payDate);
+      }
+    }
+  }
+
+  return payDates;
 };

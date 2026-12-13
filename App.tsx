@@ -110,6 +110,17 @@ const App: React.FC = () => {
             onAddClick={openAddModal}
             onSeeAll={() => setActiveView('history')}
             onStatsClick={() => setActiveView('stats')}
+            onEdit={(e) => {
+              setDefaultEntryDate(undefined);
+              setEditingEntry(e);
+              setIsAddModalOpen(true);
+            }}
+            onDelete={handleDeleteEntry}
+            onAddForDate={(dateStr) => {
+              setEditingEntry(null);
+              setDefaultEntryDate(dateStr);
+              setIsAddModalOpen(true);
+            }}
           />
         );
       case 'history':

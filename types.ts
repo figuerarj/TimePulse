@@ -17,6 +17,8 @@ export interface TimeEntry {
   lunchEnabled: boolean;
 }
 
+export type PayFrequency = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly';
+
 export interface AppSettings {
   defaultStartTime: string;
   defaultEndTime: string;
@@ -39,6 +41,9 @@ export interface AppSettings {
   otEnabled: boolean;
   otThresholdMinutes: number;
   otRateMultiplier: number;
+  payFrequency?: PayFrequency;
+  payPeriodStartDate?: string;
+  payPeriodPayDate?: string;
 }
 
 export type ViewType = 'dashboard' | 'history' | 'stats' | 'settings';

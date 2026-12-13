@@ -12,6 +12,7 @@ import {
 } from '../utils/timeUtils';
 import {
   StatsPeriodType,
+  getBiweeklyAnchorDate,
   getCalendarWeeks,
   getOrderedWeekdays,
   getPeriodRange,
@@ -121,9 +122,14 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
     }
   }, [manualCopyText]);
 
+  const biweeklyAnchorDate = React.useMemo(
+    () => getBiweeklyAnchorDate(settings),
+    [settings.payFrequency, settings.payPeriodStartDate]
+  );
+
   const currentRange = React.useMemo(
-    () => getPeriodRange(periodType, pivotDate),
-    [periodType, pivotDate]
+    () => getPeriodRange(periodType, pivotDate, biweeklyAnchorDate),
+    [periodType, pivotDate, biweeklyAnchorDate]
   );
 
   useEffect(() => {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { AppSettings, TimeEntry } from '../types';
-import { calculateWorkHours, calculateEarnings } from '../utils/timeUtils';
+import { AppSettings, PayFrequency, TimeEntry } from '../types';
+import { calculateWorkHours, calculateEarnings, formatDisplayDate } from '../utils/timeUtils';
+import { getPayScheduleSummary } from '../utils/periodUtils';
 import { translations } from '../utils/translations';
 import TimePickerField from './ui/TimePickerField';
 import { 
@@ -14,6 +15,7 @@ import {
   User,
   Layout,
   Scale,
+  Calendar,
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
@@ -85,8 +87,21 @@ const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate
     defaults: false,
     rounding: false,
     financials: false,
+    paySchedule: false,
     data: true
   });
+
+  const payScheduleSummary = React.useMemo(
+    () => getPayScheduleSummary(settings),
+    [settings.payFrequency, settings.payPeriodStartDate, settings.payPeriodPayDate]
+  );
+
+  const payFrequencyOptions: { id: PayFrequency; label: string }[] = [
+    { id: 'weekly', label: t.freqWeekly },
+    { id: 'biweekly', label: t.freqBiweekly },
+    { id: 'semimonthly', label: t.freqSemimonthly },
+    { id: 'monthly', label: t.freqMonthly },
+  ];
 
   const toggleSection = (section: string) => {
     setExpandedSections(prev => ({
@@ -352,6 +367,103 @@ const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.weeklyGoal}</label>
               <input type="number" className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-emerald-500 font-bold text-slate-800 dark:text-slate-100 transition-all" value={settings.weeklyGoalHours} onChange={e => onUpdate({...settings, weeklyGoalHours: parseInt(e.target.value) || 40})} />
           </div>
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection 
+        id="paySchedule" 
+        title={t.paySchedule} 
+        icon={Calendar} 
+        themeColor="blue"
+        isOpen={expandedSections.paySchedule} 
+        onToggle={() => toggleSection('paySchedule')}
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payFrequency}</label>
+            <div className="grid grid-cols-2 gap-2">
+              {payFrequencyOptions.map((option) => {
+                const active = (settings.payFrequency || 'biweekly') === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => onUpdate({ ...settings, payFrequency: option.id })}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-md'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodStart}</label>
+              <input
+                type="date"
+                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                value={settings.payPeriodStartDate || ''}
+                onChange={(e) => onUpdate({ ...settings, payPeriodStartDate: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodPayDate}</label>
+              <input
+                type="date"
+                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                value={settings.payPeriodPayDate || ''}
+                onChange={(e) => onUpdate({ ...settings, payPeriodPayDate: e.target.value })}
+              />
+            </div>
+          </div>
+
+          {(settings.payFrequency === 'semimonthly' || settings.payFrequency === 'monthly') && (
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium px-1">
+              {t.payScheduleHint}
+            </p>
+          )}
+
+          {payScheduleSummary && (
+            <div className="p-3.5 bg-blue-50/70 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/60 flex items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
+                  {t.paySchedulePeriod}: {formatDisplayDate(payScheduleSummary.refPeriod.startStr, settings.dateFormat)} – {formatDisplayDate(payScheduleSummary.refPeriod.endStr, settings.dateFormat)}
+                </p>
+                <p className="text-[10px] font-semibold text-blue-600/80 dark:text-blue-400/80">
+                  {payScheduleSummary.offsetDays === 0
+                    ? t.payOffsetSameDay
+                    : payScheduleSummary.offsetDays > 0
+                      ? t.payOffsetDaysAfter.replace('{days}', String(payScheduleSummary.offsetDays))
+                      : t.payOffsetDaysBefore.replace('{days}', String(Math.abs(payScheduleSummary.offsetDays)))}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdate({ ...settings, payPeriodStartDate: '', payPeriodPayDate: '' })}
+                className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline px-2 py-1"
+              >
+                {t.clearPaySchedule}
+              </button>
+            </div>
+          )}
+
+          {!payScheduleSummary && (settings.payPeriodStartDate || settings.payPeriodPayDate) && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => onUpdate({ ...settings, payPeriodStartDate: '', payPeriodPayDate: '' })}
+                className="text-[11px] font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 px-2 py-1"
+              >
+                {t.clearPaySchedule}
+              </button>
+            </div>
+          )}
         </div>
       </CollapsibleSection>
 
