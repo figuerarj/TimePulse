@@ -148,7 +148,14 @@ export const translations = {
     payOffsetDaysBefore: "{days}d before period end",
     clearPaySchedule: "Clear",
     payDateLabel: "Pay date",
-    payDateEst: "(est.)"
+    payDateEst: "(est.)",
+    filterAll: "All",
+    filterCustom: "Custom",
+    fromDate: "From",
+    toDate: "To",
+    invalidDateRange: "End date cannot be earlier than start date.",
+    clearFilters: "Clear",
+    noEntriesFound: "No entries found."
   },
   pt: {
     hello: "Olá",
@@ -299,6 +306,13 @@ export const translations = {
     payOffsetDaysBefore: "{days}d antes do fim do período",
     clearPaySchedule: "Limpar",
     payDateLabel: "Data de pagamento",
-    payDateEst: "(est.)"
+    payDateEst: "(est.)",
+    filterAll: "Todos",
+    filterCustom: "Personalizado",
+    fromDate: "De",
+    toDate: "Até",
+    invalidDateRange: "A data final não pode ser anterior à data inicial.",
+    clearFilters: "Limpar",
+    noEntriesFound: "Nenhum registro encontrado."
   }
 };

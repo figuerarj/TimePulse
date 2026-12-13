@@ -287,3 +287,27 @@ export const getWeekPayDates = (
 
   return payDates;
 };
+
+export const formatHoursBreakdownLine = (
+  prefix: string,
+  regularHours: number,
+  overtimeHours: number,
+  holidayHours: number,
+  otLabel: string,
+  holidayLabel: string,
+  formatHoursFn: (h: number) => string
+): string => {
+  const parts: string[] = [];
+  if (regularHours > 0) parts.push(`${formatHoursFn(regularHours)}h`);
+  if (overtimeHours > 0) parts.push(`${formatHoursFn(overtimeHours)}h ${otLabel}`);
+  if (holidayHours > 0) parts.push(`${formatHoursFn(holidayHours)}h ${holidayLabel}`);
+
+  const total = regularHours + overtimeHours + holidayHours;
+  if (parts.length === 0) {
+    return `${prefix}: ${formatHoursFn(0)}h`;
+  }
+  if (parts.length === 1) {
+    return `${prefix}: ${parts[0]}`;
+  }
+  return `${prefix}: ${parts.join(' + ')} = ${formatHoursFn(total)}h`;
+};
