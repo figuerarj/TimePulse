@@ -10,8 +10,9 @@ import {
   Moon,
   Sun
 } from 'lucide-react';
-import { ViewType, TimeEntry, AppSettings } from './types';
-import { storageService } from './services/storageService';
+import { ViewType, TimeEntry, AppSettings, Company } from './types';
+import { storageService, DEFAULT_SETTINGS } from './services/storageService';
+import { getDefaultCompany, migrateAppData, syncDefaultCompanyFields } from './utils/companyUtils';
 import { translations } from './utils/translations';
 import Dashboard from './components/Dashboard';
 import HistoryView from './components/HistoryView';
@@ -21,20 +22,16 @@ import AddEntryModal from './components/AddEntryModal';
 import ConfirmModal from './components/ConfirmModal';
 
 const App: React.FC = () => {
+  const [initialData] = useState(() => storageService.loadMigratedData());
   const [activeView, setActiveView] = useState<ViewType>('dashboard');
-  const [entries, setEntries] = useState<TimeEntry[]>([]);
-  const [settings, setSettings] = useState<AppSettings>(storageService.getSettings());
+  const [entries, setEntries] = useState<TimeEntry[]>(initialData.entries);
+  const [settings, setSettings] = useState<AppSettings>(initialData.settings);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
   const [defaultEntryDate, setDefaultEntryDate] = useState<string | undefined>(undefined);
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
   const t = translations[settings.language] || translations.en;
-
-  useEffect(() => {
-    const loadedEntries = storageService.getEntries();
-    setEntries(loadedEntries);
-  }, []);
 
   useEffect(() => {
     if (settings.theme === 'dark') {
@@ -45,14 +42,18 @@ const App: React.FC = () => {
   }, [settings.theme]);
 
   const handleSaveEntry = (entry: TimeEntry) => {
-    const existingIndex = entries.findIndex(e => e.id === entry.id);
+    const normalizedEntry: TimeEntry = {
+      ...entry,
+      companyId: entry.companyId || getDefaultCompany(settings).id,
+    };
+    const existingIndex = entries.findIndex(e => e.id === normalizedEntry.id);
     let newEntries: TimeEntry[];
     
     if (existingIndex >= 0) {
       newEntries = [...entries];
-      newEntries[existingIndex] = entry;
+      newEntries[existingIndex] = normalizedEntry;
     } else {
-      newEntries = [entry, ...entries];
+      newEntries = [normalizedEntry, ...entries];
     }
     
     // Ordenação robusta: Data (desc) e depois Hora de Início (desc)
@@ -90,8 +91,9 @@ const App: React.FC = () => {
   };
 
   const handleUpdateSettings = (newSettings: AppSettings) => {
-    setSettings(newSettings);
-    storageService.saveSettings(newSettings);
+    const synced = syncDefaultCompanyFields(newSettings);
+    setSettings(synced);
+    storageService.saveSettings(synced);
   };
 
   const openAddModal = () => {
@@ -156,11 +158,14 @@ const App: React.FC = () => {
           <SettingsView 
             settings={settings} 
             onUpdate={handleUpdateSettings}
-            onImport={(data) => {
-                setEntries(data.entries);
-                setSettings(data.settings);
-                storageService.saveEntries(data.entries);
-                storageService.saveSettings(data.settings);
+            onImport={(data: { entries: TimeEntry[]; settings: AppSettings; companies?: Company[] }) => {
+                const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+                const rawEntries = Array.isArray(data.entries) ? data.entries : [];
+                const migrated = migrateAppData(rawEntries, mergedSettings, data.companies);
+                setEntries(migrated.entries);
+                setSettings(migrated.settings);
+                storageService.saveEntries(migrated.entries);
+                storageService.saveSettings(migrated.settings);
             }}
             entries={entries}
           />

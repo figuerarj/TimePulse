@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { TimeEntry, AppSettings } from '../types';
-import { calculateWorkHours, formatDisplayDate, formatDisplayTime, calculateEarnings, calculateEarningsBreakdown, getRoundedTimeRange, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
+import { calculateActualClockHours, calculateWorkHours, formatDisplayDate, formatDisplayTime, calculateEarnings, calculateEarningsBreakdown, getRoundedTimeRange, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
+import { getCompanyById, getEntrySettings } from '../utils/companyUtils';
 import {
   formatHoursBreakdownLine,
   getBiweeklyAnchorDate,
@@ -9,7 +10,7 @@ import {
   navigatePeriod,
 } from '../utils/periodUtils';
 import { translations } from '../utils/translations';
-import { Edit2, Trash2, Search, Calendar, TrendingUp, Clock, Zap, Target, Umbrella, ChevronLeft, ChevronRight, X, AlertCircle } from 'lucide-react';
+import { Edit2, Trash2, Search, Calendar, TrendingUp, Clock, Zap, Target, Umbrella, ChevronLeft, ChevronRight, X, AlertCircle, Building2 } from 'lucide-react';
 
 type HistoryPeriodFilter = 'all' | 'week' | 'biweekly' | 'month' | 'custom';
 
@@ -463,16 +464,18 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
             <h3 className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest px-1 capitalize">{month}</h3>
             <div className="space-y-4">
               {monthEntries.map((entry, index) => {
-                const breakdown = calculateEarningsBreakdown(entry, settings);
+                const effSettings = getEntrySettings(entry, settings);
+                const entryCompany = getCompanyById(settings, entry.companyId);
+                const breakdown = calculateEarningsBreakdown(entry, effSettings);
                 const realElapsedHours = (entry.isHoliday && !entry.holidayWorked)
                   ? 0
-                  : calculateWorkHours(entry, { ...settings, holidayDefaultHours: 0 }, false);
+                  : calculateActualClockHours(entry, effSettings);
                 const roundedRange = entry.isHoliday
                   ? {
                       start: entry.holidayWorked ? formatDisplayTime(entry.startTime, settings.timeFormat) : '',
                       end: entry.holidayWorked ? formatDisplayTime(entry.endTime, settings.timeFormat) : ''
                     }
-                  : getRoundedTimeRange(entry, settings);
+                  : getRoundedTimeRange(entry, effSettings);
 
                 const locale = settings.language === 'pt' ? 'pt-BR' : 'en-US';
                 const currentWeek = getStartOfWeek(entry.date);
@@ -511,11 +514,17 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
                           <p className="font-black text-slate-800 dark:text-slate-200 text-sm">
                             {new Date(entry.date + 'T12:00:00').toLocaleDateString(locale, { weekday: 'short' }).toUpperCase()}, {formatDisplayDate(entry.date, settings.dateFormat)}
                           </p>
-                          {entry.isHoliday && (
-                            <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-2 py-0.5 rounded uppercase mt-1 inline-block tracking-tighter">
-                                {entry.holidayWorked ? t.holidayWorked : t.holiday}
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 px-2 py-0.5 rounded">
+                              <Building2 className="w-3 h-3" />
+                              {entryCompany.name}
                             </span>
-                          )}
+                            {entry.isHoliday && (
+                              <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-2 py-0.5 rounded uppercase tracking-tighter">
+                                  {entry.holidayWorked ? t.holidayWorked : t.holiday}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="flex gap-1">
                           <button 
@@ -599,7 +608,7 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
                             </div>
                         )}
 
-                        {(breakdown.overtimeHours > 0 || (settings.otEnabled && !entry.isHoliday)) && (
+                        {(breakdown.overtimeHours > 0 || (effSettings.otEnabled && !entry.isHoliday)) && (
                             <div className={`flex items-center justify-between ${breakdown.overtimeHours > 0 ? 'opacity-100' : 'opacity-30'}`}>
                                 <div className="flex items-center gap-2">
                                     <div className="bg-amber-50 dark:bg-amber-900/30 p-1.5 rounded-lg">

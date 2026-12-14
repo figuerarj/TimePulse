@@ -1,4 +1,5 @@
 import { TimeEntry, AppSettings } from '../types';
+import { getEntrySettings } from './companyUtils';
 
 const parseToMinutes = (timeStr: string): number => {
   if (!timeStr) return 0;
@@ -50,11 +51,12 @@ export const formatHours = (hours: number): string => {
  */
 export const getRoundedTimeRange = (entry: TimeEntry, settings: AppSettings): { start: string, end: string } => {
   if (!entry.startTime || !entry.endTime) return { start: '', end: '' };
+  const eff = getEntrySettings(entry, settings);
   
   const realIn = parseToMinutes(entry.startTime);
   const realOut = parseToMinutes(entry.endTime);
-  const schedStart = parseToMinutes(entry.isCustomShift ? (entry.scheduledStartTime || settings.defaultStartTime) : settings.defaultStartTime);
-  let schedEnd = parseToMinutes(entry.isCustomShift ? (entry.scheduledEndTime || settings.defaultEndTime) : settings.defaultEndTime);
+  const schedStart = parseToMinutes(entry.isCustomShift ? (entry.scheduledStartTime || eff.defaultStartTime) : eff.defaultStartTime);
+  let schedEnd = parseToMinutes(entry.isCustomShift ? (entry.scheduledEndTime || eff.defaultEndTime) : eff.defaultEndTime);
   
   // Normalização para turnos noturnos
   let normalizedRealOut = realOut;
@@ -66,7 +68,7 @@ export const getRoundedTimeRange = (entry: TimeEntry, settings: AppSettings): { 
   let calcIn = realIn;
   let calcOut = normalizedRealOut;
 
-  if (settings.roundingEnabled) {
+  if (eff.roundingEnabled) {
     /**
      * REGRA DE ENTRADA (MANDATÓRIA): calculationStart = max(realIn, scheduledIn)
      * Ignora completamente tempo antes do previsto.
@@ -79,7 +81,7 @@ export const getRoundedTimeRange = (entry: TimeEntry, settings: AppSettings): { 
      */
     if (calcIn > schedStart) {
       const delay = calcIn - schedStart;
-      if (delay <= (settings.clockInRoundingMinutes || 0)) {
+      if (delay <= (eff.clockInRoundingMinutes || 0)) {
         calcIn = schedStart;
       }
     }
@@ -89,12 +91,12 @@ export const getRoundedTimeRange = (entry: TimeEntry, settings: AppSettings): { 
      */
     if (normalizedRealOut < normalizedSchedEnd) {
       // Saiu antes do previsto: se dentro da margem, abona (arredonda para o fim da escala)
-      if (normalizedSchedEnd - normalizedRealOut <= (settings.clockOutRoundingMinutes || 0)) {
+      if (normalizedSchedEnd - normalizedRealOut <= (eff.clockOutRoundingMinutes || 0)) {
         calcOut = normalizedSchedEnd;
       }
     } else {
       // Saiu depois do previsto: se dentro da margem, arredonda para baixo (fim da escala)
-      if (normalizedRealOut - normalizedSchedEnd <= (settings.clockOutRoundingMinutes || 0)) {
+      if (normalizedRealOut - normalizedSchedEnd <= (eff.clockOutRoundingMinutes || 0)) {
         calcOut = normalizedSchedEnd;
       }
     }
@@ -172,31 +174,38 @@ const calculateWorkedClockHours = (entry: TimeEntry, settings: AppSettings, forW
   return Math.max(0, totalMinutes / 60);
 };
 
+export const calculateActualClockHours = (entry: TimeEntry, settings: AppSettings): number => {
+  const eff = getEntrySettings(entry, settings);
+  return calculateWorkedClockHours(entry, eff, false);
+};
+
 export const calculateWorkHours = (entry: TimeEntry, settings: AppSettings, forWage: boolean = false): number => {
-  const workedHours = calculateWorkedClockHours(entry, settings, forWage);
-  const holidayBase = (entry.isHoliday && entry.holidayPay) ? (settings.holidayDefaultHours || 0) : 0;
+  const eff = getEntrySettings(entry, settings);
+  const workedHours = calculateWorkedClockHours(entry, eff, forWage);
+  const holidayBase = (entry.isHoliday && entry.holidayPay) ? (eff.holidayDefaultHours || 0) : 0;
 
   return workedHours + holidayBase;
 };
 
 export const calculateOvertimeMinutes = (entry: TimeEntry, settings: AppSettings): number => {
-  if (!settings.otEnabled) return 0;
+  const eff = getEntrySettings(entry, settings);
+  if (!eff.otEnabled) return 0;
   if (entry.isHoliday) return 0;
   if (!entry.startTime || !entry.endTime) return 0;
 
   // OT calculation based on duration exceeding the scheduled shift
-  const workedHours = calculateWorkedClockHours(entry, settings, true);
+  const workedHours = calculateWorkedClockHours(entry, eff, true);
 
-  const sStart = parseToMinutes(entry.isCustomShift ? (entry.scheduledStartTime || settings.defaultStartTime) : settings.defaultStartTime);
-  let sEnd = parseToMinutes(entry.isCustomShift ? (entry.scheduledEndTime || settings.defaultEndTime) : settings.defaultEndTime);
+  const sStart = parseToMinutes(entry.isCustomShift ? (entry.scheduledStartTime || eff.defaultStartTime) : eff.defaultStartTime);
+  let sEnd = parseToMinutes(entry.isCustomShift ? (entry.scheduledEndTime || eff.defaultEndTime) : eff.defaultEndTime);
   if (sEnd < sStart) sEnd += 1440;
 
-  const breakMin = entry.unpaidBreakMinutes !== undefined ? entry.unpaidBreakMinutes : (settings.unpaidBreakMinutes || 0);
+  const breakMin = entry.unpaidBreakMinutes !== undefined ? entry.unpaidBreakMinutes : (eff.unpaidBreakMinutes || 0);
   const scheduledDuration = Math.max(0, (sEnd - sStart - breakMin) / 60);
 
   const diffMinutes = (workedHours - scheduledDuration) * 60;
 
-  if (diffMinutes >= (settings.otThresholdMinutes || 0)) {
+  if (diffMinutes >= (eff.otThresholdMinutes || 0)) {
     return Math.max(0, diffMinutes);
   }
 
@@ -204,11 +213,12 @@ export const calculateOvertimeMinutes = (entry: TimeEntry, settings: AppSettings
 };
 
 export const calculateEarningsBreakdown = (entry: TimeEntry, settings: AppSettings): EarningsBreakdown => {
-  const baseRate = entry.hourlyRate ?? settings.hourlyRate;
-  const holidayPaidHours = (entry.isHoliday && entry.holidayPay) ? (settings.holidayDefaultHours || 0) : 0;
+  const eff = getEntrySettings(entry, settings);
+  const baseRate = entry.hourlyRate ?? eff.hourlyRate;
+  const holidayPaidHours = (entry.isHoliday && entry.holidayPay) ? (eff.holidayDefaultHours || 0) : 0;
   const holidayPaidPay = holidayPaidHours * baseRate;
 
-  const workedHours = calculateWorkedClockHours(entry, settings, true);
+  const workedHours = calculateWorkedClockHours(entry, eff, true);
 
   if (entry.isHoliday) {
     let holidayWorkedHours = 0;
@@ -218,9 +228,9 @@ export const calculateEarningsBreakdown = (entry: TimeEntry, settings: AppSettin
       holidayWorkedHours = workedHours;
       const first12Hours = Math.min(12, workedHours);
       const over12Hours = Math.max(0, workedHours - 12);
-      const first12Rate = (settings.holidayWorkedRate || 0) > 0
-        ? settings.holidayWorkedRate
-        : baseRate * (settings.holidayRateMultiplier || 1);
+      const first12Rate = (eff.holidayWorkedRate || 0) > 0
+        ? eff.holidayWorkedRate
+        : baseRate * (eff.holidayRateMultiplier || 1);
       const over12Rate = baseRate * 2;
       holidayWorkedPay = (first12Hours * first12Rate) + (over12Hours * over12Rate);
     }
@@ -239,12 +249,12 @@ export const calculateEarningsBreakdown = (entry: TimeEntry, settings: AppSettin
     };
   }
 
-  const otMinutes = calculateOvertimeMinutes(entry, settings);
+  const otMinutes = calculateOvertimeMinutes(entry, eff);
   const overtimeHours = otMinutes / 60;
   const regularHours = Math.max(0, workedHours - overtimeHours);
 
   const regularPay = regularHours * baseRate;
-  const overtimePay = overtimeHours * (baseRate * (settings.otRateMultiplier || 1.5));
+  const overtimePay = overtimeHours * (baseRate * (eff.otRateMultiplier || 1.5));
 
   return {
     regularHours,

@@ -1,5 +1,6 @@
 export interface TimeEntry {
   id: string;
+  companyId?: string;
   date: string;
   startTime: string;
   endTime: string;
@@ -18,6 +19,28 @@ export interface TimeEntry {
 }
 
 export type PayFrequency = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly';
+
+export interface Company {
+  id: string;
+  name: string;
+  hourlyRate: number;
+  defaultStartTime: string;
+  defaultEndTime: string;
+  unpaidBreakMinutes: number;
+  lunchEnabledDefault: boolean;
+  payFrequency?: PayFrequency;
+  payPeriodStartDate?: string;
+  payPeriodPayDate?: string;
+  roundingEnabled: boolean;
+  clockInRoundingMinutes: number;
+  clockOutRoundingMinutes: number;
+  otEnabled: boolean;
+  otThresholdMinutes: number;
+  otRateMultiplier: number;
+  holidayRateMultiplier: number;
+  holidayWorkedRate: number;
+  holidayDefaultHours: number;
+}
 
 export interface AppSettings {
   defaultStartTime: string;
@@ -44,6 +67,8 @@ export interface AppSettings {
   payFrequency?: PayFrequency;
   payPeriodStartDate?: string;
   payPeriodPayDate?: string;
+  companies?: Company[];
+  defaultCompanyId?: string;
 }
 
 export type ViewType = 'dashboard' | 'history' | 'stats' | 'settings';

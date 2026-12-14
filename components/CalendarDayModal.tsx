@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
 import { TimeEntry, AppSettings } from '../types';
 import {
+  calculateActualClockHours,
   calculateEarningsBreakdown,
-  calculateWorkHours,
   formatDecimalToHuman,
   formatDisplayDate,
   formatDisplayTime,
@@ -10,9 +10,11 @@ import {
   formatMoney,
   getRoundedTimeRange,
 } from '../utils/timeUtils';
+import { getCompanyById, getEntrySettings } from '../utils/companyUtils';
 import { parseLocalDate } from '../utils/periodUtils';
 import { translations } from '../utils/translations';
 import {
+  Building2,
   Calendar,
   Clock,
   Edit2,
@@ -127,17 +129,19 @@ const CalendarDayModal: React.FC<CalendarDayModalProps> = ({
         <div className="p-5 max-h-[72vh] overflow-y-auto no-scrollbar space-y-4">
           {dayEntries.length > 0 ? (
             dayEntries.map((entry) => {
-              const breakdown = calculateEarningsBreakdown(entry, settings);
+              const effSettings = getEntrySettings(entry, settings);
+              const entryCompany = getCompanyById(settings, entry.companyId);
+              const breakdown = calculateEarningsBreakdown(entry, effSettings);
               const realElapsedHours =
                 entry.isHoliday && !entry.holidayWorked
                   ? 0
-                  : calculateWorkHours(entry, { ...settings, holidayDefaultHours: 0 }, false);
+                  : calculateActualClockHours(entry, effSettings);
               const roundedRange = entry.isHoliday
                 ? {
                     start: entry.holidayWorked ? formatDisplayTime(entry.startTime, settings.timeFormat) : '',
                     end: entry.holidayWorked ? formatDisplayTime(entry.endTime, settings.timeFormat) : '',
                   }
-                : getRoundedTimeRange(entry, settings);
+                : getRoundedTimeRange(entry, effSettings);
 
               return (
                 <div
@@ -150,11 +154,17 @@ const CalendarDayModal: React.FC<CalendarDayModalProps> = ({
                         {parseLocalDate(entry.date).toLocaleDateString(locale, { weekday: 'short' }).toUpperCase()},{' '}
                         {formatDisplayDate(entry.date, settings.dateFormat)}
                       </p>
-                      {entry.isHoliday && (
-                        <span className="text-[9px] font-black text-orange-600 bg-orange-50 dark:bg-orange-900/20 px-2 py-0.5 rounded uppercase mt-1 inline-block tracking-tighter">
-                          {entry.holidayWorked ? t.holidayWorked : t.holiday}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 px-2 py-0.5 rounded">
+                          <Building2 className="w-3 h-3" />
+                          {entryCompany.name}
                         </span>
-                      )}
+                        {entry.isHoliday && (
+                          <span className="text-[9px] font-black text-orange-600 bg-orange-50 dark:bg-orange-900/20 px-2 py-0.5 rounded uppercase tracking-tighter">
+                            {entry.holidayWorked ? t.holidayWorked : t.holiday}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {(onEdit || onDelete) && (
@@ -267,7 +277,7 @@ const CalendarDayModal: React.FC<CalendarDayModalProps> = ({
                       </div>
                     )}
 
-                    {(breakdown.overtimeHours > 0 || (settings.otEnabled && !entry.isHoliday)) && (
+                    {(breakdown.overtimeHours > 0 || (effSettings.otEnabled && !entry.isHoliday)) && (
                       <div
                         className={`flex items-center justify-between ${
                           breakdown.overtimeHours > 0 ? 'opacity-100' : 'opacity-30'

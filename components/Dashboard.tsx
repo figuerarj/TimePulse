@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { TimeEntry, AppSettings } from '../types';
 import { calculateWorkHours, calculateEarnings, calculateOvertimeMinutes, getRoundedTimeRange, formatDisplayTime, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
+import { getEntrySettings } from '../utils/companyUtils';
 import { getWeekPayDates } from '../utils/periodUtils';
 import { translations } from '../utils/translations';
 import { Clock, Calendar, Briefcase, PlusCircle, Umbrella, Wallet, ArrowUpRight, Zap } from 'lucide-react';
@@ -170,10 +171,11 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
         <div className="space-y-3">
           {stats.recentActivity.length > 0 ? (
             stats.recentActivity.map(entry => {
-              const otHours = calculateOvertimeMinutes(entry, settings) / 60;
-              const workHours = calculateWorkHours(entry, settings, true);
+              const eff = getEntrySettings(entry, settings);
+              const otHours = calculateOvertimeMinutes(entry, eff) / 60;
+              const workHours = calculateWorkHours(entry, eff, true);
               
-              const roundedRange = settings.roundingEnabled ? getRoundedTimeRange(entry, settings) : null;
+              const roundedRange = eff.roundingEnabled ? getRoundedTimeRange(entry, eff) : null;
               const timeDisplay = roundedRange 
                 ? `${roundedRange.start} - ${roundedRange.end}` 
                 : `${formatDisplayTime(entry.startTime, settings.timeFormat)} - ${formatDisplayTime(entry.endTime, settings.timeFormat)}`;
@@ -217,9 +219,9 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
                 </div>
                 <div className="text-right">
                     <p className="text-xs font-black text-slate-700 dark:text-slate-300">
-                        {displayCurrency} {formatMoney(calculateEarnings(entry, settings))}
+                        {displayCurrency} {formatMoney(calculateEarnings(entry, eff))}
                     </p>
-                    {settings.roundingEnabled && !entry.isHoliday && (
+                    {eff.roundingEnabled && !entry.isHoliday && (
                       <p className="text-[8px] font-bold text-indigo-500 uppercase tracking-tighter opacity-70 group-hover/entry:opacity-100 transition-opacity">Payroll</p>
                     )}
                 </div>

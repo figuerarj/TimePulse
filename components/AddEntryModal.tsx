@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, Check, Calendar, Clock, FileText, DollarSign, Umbrella, Utensils, Zap, AlertCircle, ListChecks } from 'lucide-react';
+import { X, Check, Calendar, Clock, FileText, DollarSign, Umbrella, Utensils, Zap, AlertCircle, ListChecks, Building2 } from 'lucide-react';
 import { TimeEntry, AppSettings } from '../types';
 import { getSmartLunchTime, getLocalDateString } from '../utils/timeUtils';
+import { getCompanies, getCompanyById, getDefaultCompany } from '../utils/companyUtils';
 import { translations } from '../utils/translations';
 import TimePickerField from './ui/TimePickerField';
 
@@ -19,64 +20,107 @@ const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, 
   const is12h = settings.timeFormat === '12h';
   const [error, setError] = useState<string | null>(null);
 
+  const companies = getCompanies(settings);
+  const defaultCompany = getDefaultCompany(settings);
   const [showHolidayOptions, setShowHolidayOptions] = useState(false);
 
-  const [formData, setFormData] = useState<Partial<TimeEntry>>({
-    id: '',
-    date: defaultDate || getLocalDateString(),
-    startTime: settings.defaultStartTime,
-    endTime: settings.defaultEndTime,
-    scheduledStartTime: settings.defaultStartTime,
-    scheduledEndTime: settings.defaultEndTime,
-    isCustomShift: false,
-    lunchStart: '12:00',
-    lunchEnd: '13:00',
-    notes: '',
-    hourlyRate: settings.hourlyRate,
-    unpaidBreakMinutes: settings.unpaidBreakMinutes,
-    isHoliday: false,
-    holidayWorked: false,
-    holidayPay: false,
-    lunchEnabled: settings.lunchEnabledDefault
+  const [formData, setFormData] = useState<Partial<TimeEntry>>(() => {
+    const startCompany = initialData
+      ? getCompanyById(settings, initialData.companyId)
+      : defaultCompany;
+    return {
+      id: '',
+      companyId: startCompany.id,
+      date: defaultDate || getLocalDateString(),
+      startTime: startCompany.defaultStartTime,
+      endTime: startCompany.defaultEndTime,
+      scheduledStartTime: startCompany.defaultStartTime,
+      scheduledEndTime: startCompany.defaultEndTime,
+      isCustomShift: false,
+      lunchStart: '12:00',
+      lunchEnd: '13:00',
+      notes: '',
+      hourlyRate: startCompany.hourlyRate,
+      unpaidBreakMinutes: startCompany.unpaidBreakMinutes,
+      isHoliday: false,
+      holidayWorked: false,
+      holidayPay: false,
+      lunchEnabled: startCompany.lunchEnabledDefault
+    };
   });
 
   useEffect(() => {
+    const defCompany = getDefaultCompany(settings);
     if (initialData) {
+      const entryCompany = getCompanyById(settings, initialData.companyId);
       setFormData({
         ...initialData,
-        hourlyRate: initialData.hourlyRate ?? settings.hourlyRate,
-        unpaidBreakMinutes: initialData.unpaidBreakMinutes ?? settings.unpaidBreakMinutes,
-        scheduledStartTime: initialData.scheduledStartTime || settings.defaultStartTime,
-        scheduledEndTime: initialData.scheduledEndTime || settings.defaultEndTime,
+        companyId: initialData.companyId || defCompany.id,
+        hourlyRate: initialData.hourlyRate ?? entryCompany.hourlyRate,
+        unpaidBreakMinutes: initialData.unpaidBreakMinutes ?? entryCompany.unpaidBreakMinutes,
+        scheduledStartTime: initialData.scheduledStartTime || entryCompany.defaultStartTime,
+        scheduledEndTime: initialData.scheduledEndTime || entryCompany.defaultEndTime,
         isCustomShift: initialData.isCustomShift || false,
         holidayPay: initialData.holidayPay || false,
         holidayWorked: initialData.holidayWorked || false
       });
       setShowHolidayOptions(Boolean(initialData.isHoliday));
     } else {
-        const smartLunch = getSmartLunchTime(settings.defaultStartTime, settings.defaultEndTime);
-        setFormData(prev => ({
-            ...prev,
-            id: '',
-            date: defaultDate || getLocalDateString(),
-            startTime: settings.defaultStartTime,
-            endTime: settings.defaultEndTime,
-            scheduledStartTime: settings.defaultStartTime,
-            scheduledEndTime: settings.defaultEndTime,
-            isCustomShift: false,
-            lunchStart: smartLunch.lunchStart,
-            lunchEnd: smartLunch.lunchEnd,
-            notes: '',
-            hourlyRate: settings.hourlyRate,
-            unpaidBreakMinutes: settings.unpaidBreakMinutes,
-            isHoliday: false,
-            holidayWorked: false,
-            holidayPay: false,
-            lunchEnabled: settings.lunchEnabledDefault
-        }));
-        setShowHolidayOptions(false);
+      const smartLunch = getSmartLunchTime(defCompany.defaultStartTime, defCompany.defaultEndTime);
+      setFormData({
+        id: '',
+        companyId: defCompany.id,
+        date: defaultDate || getLocalDateString(),
+        startTime: defCompany.defaultStartTime,
+        endTime: defCompany.defaultEndTime,
+        scheduledStartTime: defCompany.defaultStartTime,
+        scheduledEndTime: defCompany.defaultEndTime,
+        isCustomShift: false,
+        lunchStart: smartLunch.lunchStart,
+        lunchEnd: smartLunch.lunchEnd,
+        notes: '',
+        hourlyRate: defCompany.hourlyRate,
+        unpaidBreakMinutes: defCompany.unpaidBreakMinutes,
+        isHoliday: false,
+        holidayWorked: false,
+        holidayPay: false,
+        lunchEnabled: defCompany.lunchEnabledDefault
+      });
+      setShowHolidayOptions(false);
     }
   }, [initialData, settings, defaultDate]);
+
+  const handleCompanyChange = (newCompanyId: string) => {
+    const nextCompany = getCompanyById(settings, newCompanyId);
+    if (initialData) {
+      const nextRate =
+        newCompanyId === initialData.companyId
+          ? (initialData.hourlyRate ?? nextCompany.hourlyRate)
+          : nextCompany.hourlyRate;
+      setFormData((prev) => ({
+        ...prev,
+        companyId: nextCompany.id,
+        hourlyRate: nextRate,
+        scheduledStartTime: prev.isCustomShift ? prev.scheduledStartTime : nextCompany.defaultStartTime,
+        scheduledEndTime: prev.isCustomShift ? prev.scheduledEndTime : nextCompany.defaultEndTime,
+      }));
+    } else {
+      const smartLunch = getSmartLunchTime(nextCompany.defaultStartTime, nextCompany.defaultEndTime);
+      setFormData((prev) => ({
+        ...prev,
+        companyId: nextCompany.id,
+        hourlyRate: nextCompany.hourlyRate,
+        startTime: nextCompany.defaultStartTime,
+        endTime: nextCompany.defaultEndTime,
+        scheduledStartTime: nextCompany.defaultStartTime,
+        scheduledEndTime: nextCompany.defaultEndTime,
+        unpaidBreakMinutes: nextCompany.unpaidBreakMinutes,
+        lunchEnabled: nextCompany.lunchEnabledDefault,
+        lunchStart: smartLunch.lunchStart,
+        lunchEnd: smartLunch.lunchEnd,
+      }));
+    }
+  };
 
   const toggleHoliday = () => {
     const newIsHoliday = !formData.isHoliday;
@@ -107,11 +151,16 @@ const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, 
     const finalLunchStart = formData.lunchEnabled ? formData.lunchStart : '';
     const finalLunchEnd = formData.lunchEnabled ? formData.lunchEnd : '';
     
+    const selectedCompany = getCompanyById(settings, formData.companyId);
+    const parsedRate = Number(formData.hourlyRate);
+    const parsedBreak = Number(formData.unpaidBreakMinutes);
+
     onSave({
       ...formData as TimeEntry,
       id: formData.id || Date.now().toString(),
-      hourlyRate: Number(formData.hourlyRate) ?? settings.hourlyRate,
-      unpaidBreakMinutes: Number(formData.unpaidBreakMinutes) ?? settings.unpaidBreakMinutes,
+      companyId: selectedCompany.id,
+      hourlyRate: Number.isFinite(parsedRate) ? parsedRate : selectedCompany.hourlyRate,
+      unpaidBreakMinutes: Number.isFinite(parsedBreak) ? parsedBreak : selectedCompany.unpaidBreakMinutes,
       lunchStart: finalLunchStart || '',
       lunchEnd: finalLunchEnd || ''
     });
@@ -202,6 +251,24 @@ const AddEntryModal: React.FC<AddEntryModalProps> = ({ isOpen, onClose, onSave, 
             )}
 
             <div className="space-y-4">
+              <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 focus-within:border-indigo-500 transition-all">
+                <Building2 className="text-indigo-500 w-5 h-5 flex-shrink-0" />
+                <div className="flex-1">
+                  <label className="block text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">{t.company}</label>
+                  <select
+                    value={formData.companyId || defaultCompany.id}
+                    onChange={(e) => handleCompanyChange(e.target.value)}
+                    className="w-full bg-transparent font-semibold outline-none text-slate-800 dark:text-slate-100"
+                  >
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 focus-within:border-indigo-500 transition-all">
                 <Calendar className="text-indigo-500 w-5 h-5" />
                 <div className="flex-1">

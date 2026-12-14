@@ -1,48 +1,47 @@
 import React, { useState } from 'react';
-import { AppSettings, PayFrequency, TimeEntry } from '../types';
-import { calculateWorkHours, calculateEarnings, formatDisplayDate } from '../utils/timeUtils';
-import { getPayScheduleSummary } from '../utils/periodUtils';
+import { AppSettings, Company, TimeEntry } from '../types';
+import { calculateWorkHours, calculateEarnings, formatMoney } from '../utils/timeUtils';
+import { createBlankCompany, getCompanies, getDefaultCompany, getEntrySettings } from '../utils/companyUtils';
 import { translations } from '../utils/translations';
-import TimePickerField from './ui/TimePickerField';
-import { 
-  DollarSign, 
-  Clock, 
-  Upload, 
-  FileJson, 
+import CompanySettingsView from './CompanySettingsView';
+import {
+  Upload,
+  FileJson,
   FileSpreadsheet,
   Zap,
-  Utensils,
   User,
-  Layout,
-  Scale,
-  Calendar,
+  Building2,
+  Plus,
+  Star,
+  ChevronRight,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Sun,
+  Moon,
 } from 'lucide-react';
 
 interface SettingsViewProps {
   settings: AppSettings;
   entries: TimeEntry[];
   onUpdate: (settings: AppSettings) => void;
-  onImport: (data: { entries: TimeEntry[], settings: AppSettings }) => void;
+  onImport: (data: { entries: TimeEntry[]; settings: AppSettings; companies?: Company[] }) => void;
 }
 
-// DEFINIÇÃO EXTERNA PARA EVITAR PERDA DE FOCO COM CORES TEMÁTICAS
-const CollapsibleSection: React.FC<{ 
-  id: string, 
-  title: any, 
-  icon: any, 
-  isOpen: boolean,
-  onToggle: () => void,
-  themeColor?: 'indigo' | 'violet' | 'amber' | 'emerald' | 'blue',
-  children: React.ReactNode 
-}> = ({ 
-  title, 
-  icon: Icon, 
+const CollapsibleSection: React.FC<{
+  id: string;
+  title: string;
+  icon: any;
+  isOpen: boolean;
+  onToggle: () => void;
+  themeColor?: 'indigo' | 'violet' | 'amber' | 'emerald' | 'blue';
+  children: React.ReactNode;
+}> = ({
+  title,
+  icon: Icon,
   isOpen,
   onToggle,
   themeColor = 'indigo',
-  children 
+  children,
 }) => {
   const colorMap = {
     indigo: { text: 'text-indigo-600', bg: 'bg-indigo-50 dark:bg-indigo-900/30', border: 'border-indigo-100 dark:border-indigo-900/40' },
@@ -52,11 +51,12 @@ const CollapsibleSection: React.FC<{
     blue: { text: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/30', border: 'border-blue-100 dark:border-blue-900/40' },
   };
 
-  const colors = colorMap[themeColor as keyof typeof colorMap] || colorMap.indigo;
+  const colors = colorMap[themeColor] || colorMap.indigo;
 
   return (
     <section className="space-y-3">
-      <button 
+      <button
+        type="button"
         onClick={onToggle}
         className={`w-full flex items-center justify-between px-3 py-2 group active:opacity-70 transition-all rounded-2xl ${isOpen ? `${colors.bg} ${colors.border} border shadow-sm` : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}
       >
@@ -64,11 +64,11 @@ const CollapsibleSection: React.FC<{
           <Icon className={`w-3.5 h-3.5 ${isOpen ? colors.text : 'text-slate-400'}`} />
           {title}
         </h3>
-        <div className={`p-1 rounded-full transition-all ${isOpen ? `${colors.text}` : 'text-slate-300'}`}>
+        <div className={`p-1 rounded-full transition-all ${isOpen ? colors.text : 'text-slate-300'}`}>
           {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
         </div>
       </button>
-      
+
       <div className={`transition-all duration-300 overflow-hidden ${isOpen ? 'max-h-[2000px] opacity-100' : 'max-h-0 opacity-0 pointer-events-none'}`}>
         <div className={`bg-white dark:bg-slate-900 rounded-[32px] border ${isOpen ? colors.border : 'border-slate-100 dark:border-slate-800'} p-6 shadow-sm mb-4`}>
           {children}
@@ -80,38 +80,83 @@ const CollapsibleSection: React.FC<{
 
 const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate, onImport }) => {
   const t = translations[settings.language] || translations.en;
-  const is12h = settings.timeFormat === '12h';
-  
+  const displayCurrency = (settings.currency || '').toUpperCase();
+  const companies = getCompanies(settings);
+  const defaultCompany = getDefaultCompany(settings);
+
+  const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
+  const [draftCompany, setDraftCompany] = useState<Company | null>(null);
+
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    user: true,
-    defaults: false,
-    rounding: false,
-    financials: false,
-    paySchedule: false,
-    data: true
+    companies: true,
+    general: true,
   });
 
-  const payScheduleSummary = React.useMemo(
-    () => getPayScheduleSummary(settings),
-    [settings.payFrequency, settings.payPeriodStartDate, settings.payPeriodPayDate]
-  );
-
-  const payFrequencyOptions: { id: PayFrequency; label: string }[] = [
-    { id: 'weekly', label: t.freqWeekly },
-    { id: 'biweekly', label: t.freqBiweekly },
-    { id: 'semimonthly', label: t.freqSemimonthly },
-    { id: 'monthly', label: t.freqMonthly },
-  ];
+  const entryCountByCompany = React.useMemo(() => {
+    const map: Record<string, number> = {};
+    entries.forEach((e) => {
+      const cid = e.companyId || defaultCompany.id;
+      map[cid] = (map[cid] || 0) + 1;
+    });
+    return map;
+  }, [entries, defaultCompany.id]);
 
   const toggleSection = (section: string) => {
-    setExpandedSections(prev => ({
+    setExpandedSections((prev) => ({
       ...prev,
-      [section]: !prev[section]
+      [section]: !prev[section],
     }));
   };
 
+  const handleSetDefaultCompany = (companyId: string) => {
+    onUpdate({
+      ...settings,
+      companies,
+      defaultCompanyId: companyId,
+    });
+  };
+
+  const handleUpdateCompany = (updated: Company) => {
+    const nextCompanies = companies.map((c) => (c.id === updated.id ? updated : c));
+    onUpdate({
+      ...settings,
+      companies: nextCompanies,
+      defaultCompanyId: defaultCompany.id,
+    });
+  };
+
+  const handleSaveNewCompany = (created: Company) => {
+    const nextCompanies = [...companies, created];
+    onUpdate({
+      ...settings,
+      companies: nextCompanies,
+      defaultCompanyId: defaultCompany.id,
+    });
+    setDraftCompany(null);
+  };
+
+  const handleDeleteCompany = (companyId: string) => {
+    if ((entryCountByCompany[companyId] || 0) > 0 || companies.length <= 1) {
+      return;
+    }
+    const nextCompanies = companies.filter((c) => c.id !== companyId);
+    const nextDefaultId =
+      defaultCompany.id === companyId ? nextCompanies[0].id : defaultCompany.id;
+    onUpdate({
+      ...settings,
+      companies: nextCompanies,
+      defaultCompanyId: nextDefaultId,
+    });
+    setEditingCompanyId(null);
+  };
+
   const exportData = () => {
-    const data = { entries, settings, exportDate: new Date().toISOString() };
+    const data = {
+      entries,
+      settings,
+      companies,
+      exportDate: new Date().toISOString(),
+    };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -123,10 +168,11 @@ const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate
 
   const exportCSV = () => {
     const headers = ['Date', 'Start Time', 'End Time', 'Lunch Start', 'Lunch End', 'Total Hours', 'Rate', 'Earnings', 'Notes', 'Holiday'];
-    const rows = entries.map(e => {
-      const hours = calculateWorkHours(e, settings, true);
-      const rate = Number(e.hourlyRate ?? settings.hourlyRate) || 0;
-      const earnings = calculateEarnings(e, settings);
+    const rows = entries.map((e) => {
+      const eff = getEntrySettings(e, settings);
+      const hours = calculateWorkHours(e, eff, true);
+      const rate = Number(e.hourlyRate ?? eff.hourlyRate) || 0;
+      const earnings = calculateEarnings(e, eff);
       const escapedNotes = `"${(e.notes || '').replace(/"/g, '""')}"`;
       return [e.date, e.startTime, e.endTime, e.lunchStart, e.lunchEnd, hours.toFixed(2), rate.toFixed(2), earnings.toFixed(2), escapedNotes, e.isHoliday].join(',');
     });
@@ -153,12 +199,50 @@ const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate
         } else {
           alert(t.invalidBackup);
         }
-      } catch (err) {
+      } catch {
         alert(t.invalidBackup);
       }
     };
     reader.readAsText(file);
   };
+
+  if (draftCompany) {
+    return (
+      <CompanySettingsView
+        company={draftCompany}
+        settings={settings}
+        isNew
+        isDefault={false}
+        entryCount={0}
+        totalCompanies={companies.length}
+        onChange={setDraftCompany}
+        onSaveNew={handleSaveNewCompany}
+        onSetDefault={() => {}}
+        onDelete={() => {}}
+        onBack={() => setDraftCompany(null)}
+      />
+    );
+  }
+
+  if (editingCompanyId) {
+    const activeCompany = companies.find((c) => c.id === editingCompanyId);
+    if (activeCompany) {
+      return (
+        <CompanySettingsView
+          company={activeCompany}
+          settings={settings}
+          isNew={false}
+          isDefault={activeCompany.id === defaultCompany.id}
+          entryCount={entryCountByCompany[activeCompany.id] || 0}
+          totalCompanies={companies.length}
+          onChange={handleUpdateCompany}
+          onSetDefault={() => handleSetDefaultCompany(activeCompany.id)}
+          onDelete={() => handleDeleteCompany(activeCompany.id)}
+          onBack={() => setEditingCompanyId(null)}
+        />
+      );
+    }
+  }
 
   return (
     <div className="p-6 space-y-6 pb-24">
@@ -167,317 +251,232 @@ const SettingsView: React.FC<SettingsViewProps> = ({ settings, entries, onUpdate
         <p className="text-slate-500 dark:text-slate-400 text-sm italic">{t.customize}</p>
       </div>
 
-      <CollapsibleSection 
-        id="user" 
-        title={t.userProfile} 
-        icon={User} 
+      {/* Companies Section */}
+      <CollapsibleSection
+        id="companies"
+        title={t.companies}
+        icon={Building2}
+        themeColor="blue"
+        isOpen={expandedSections.companies}
+        onToggle={() => toggleSection('companies')}
+      >
+        <div className="space-y-3">
+          {companies.map((company) => {
+            const isDef = company.id === defaultCompany.id;
+            const count = entryCountByCompany[company.id] || 0;
+            return (
+              <div
+                key={company.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setEditingCompanyId(company.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setEditingCompanyId(company.id);
+                  }
+                }}
+                className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 hover:border-blue-200 dark:hover:border-blue-800 transition-all cursor-pointer active:scale-[0.99]"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSetDefaultCompany(company.id);
+                    }}
+                    title={isDef ? t.defaultCompany : t.setAsDefault}
+                    aria-label={isDef ? t.defaultCompany : t.setAsDefault}
+                    className={`p-2 rounded-xl transition-all flex-shrink-0 ${
+                      isDef
+                        ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-500'
+                        : 'bg-white dark:bg-slate-800 text-slate-300 dark:text-slate-600 hover:text-amber-400'
+                    }`}
+                  >
+                    <Star className={`w-4 h-4 ${isDef ? 'fill-amber-500 text-amber-500' : ''}`} />
+                  </button>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="font-bold text-sm text-slate-800 dark:text-slate-100 truncate">
+                        {company.name}
+                      </p>
+                      {isDef && (
+                        <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 flex-shrink-0">
+                          {t.defaultCompany}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 mt-0.5">
+                      {displayCurrency} {formatMoney(company.hourlyRate)}/h · {count}{' '}
+                      {count === 1 ? t.entriesCountSingular : t.entriesCountPlural}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 flex-shrink-0" />
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setDraftCompany(createBlankCompany(settings.language))}
+            className="w-full py-3.5 px-4 rounded-2xl bg-blue-50 dark:bg-blue-900/20 border border-dashed border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 font-bold text-xs flex items-center justify-center gap-2 hover:bg-blue-100/70 dark:hover:bg-blue-900/30 active:scale-[0.98] transition-all"
+          >
+            <Plus className="w-4 h-4" />
+            {t.addCompany}
+          </button>
+        </div>
+      </CollapsibleSection>
+
+      {/* General Setup */}
+      <CollapsibleSection
+        id="general"
+        title={t.generalSettings}
+        icon={User}
         themeColor="indigo"
-        isOpen={expandedSections.user} 
-        onToggle={() => toggleSection('user')}
+        isOpen={expandedSections.general}
+        onToggle={() => toggleSection('general')}
       >
         <div className="space-y-4">
           <div className="space-y-1">
             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Your Name</label>
-            <input 
-              type="text" 
-              className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-indigo-500 font-medium text-slate-800 dark:text-slate-100 transition-all" 
-              value={settings.userName} 
-              onChange={e => onUpdate({...settings, userName: e.target.value})} 
+            <input
+              type="text"
+              className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-indigo-500 font-medium text-slate-800 dark:text-slate-100 transition-all"
+              value={settings.userName}
+              onChange={(e) => onUpdate({ ...settings, userName: e.target.value })}
             />
           </div>
+
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.language}</label>
-                <div className="flex gap-2">
-                    <button onClick={() => onUpdate({...settings, language: 'en'})} className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all ${settings.language === 'en' ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'}`}>EN</button>
-                    <button onClick={() => onUpdate({...settings, language: 'pt'})} className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all ${settings.language === 'pt' ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'}`}>PT</button>
-                </div>
-            </div>
-            <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.currencyCode}</label>
-                <input 
-                  type="text" 
-                  className="w-full bg-slate-50 dark:bg-slate-800 p-2 rounded-xl border border-slate-100 dark:border-slate-700 outline-none focus:border-indigo-500 font-bold text-center text-slate-800 dark:text-slate-100 transition-all" 
-                  value={settings.currency} 
-                  onChange={e => onUpdate({...settings, currency: e.target.value.toUpperCase()})} 
-                  maxLength={3} 
-                />
-            </div>
-          </div>
-        </div>
-      </CollapsibleSection>
-
-      <CollapsibleSection 
-        id="defaults" 
-        title={t.defaults} 
-        icon={Layout} 
-        themeColor="violet"
-        isOpen={expandedSections.defaults} 
-        onToggle={() => toggleSection('defaults')}
-      >
-        <div className="space-y-5">
-            <div className="space-y-2">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Interface Format</label>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                      <label className="text-[8px] font-bold text-slate-400 uppercase">Time Format</label>
-                      <div className="flex gap-1 p-1 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
-                          <button onClick={() => onUpdate({...settings, timeFormat: '24h'})} className={`flex-1 py-1.5 rounded-lg text-[9px] font-bold transition-all ${settings.timeFormat === '24h' ? 'bg-white dark:bg-slate-600 text-violet-600 shadow-sm' : 'text-slate-400'}`}>24H</button>
-                          <button onClick={() => onUpdate({...settings, timeFormat: '12h'})} className={`flex-1 py-1.5 rounded-lg text-[9px] font-bold transition-all ${settings.timeFormat === '12h' ? 'bg-white dark:bg-slate-600 text-violet-600 shadow-sm' : 'text-slate-400'}`}>12H</button>
-                      </div>
-                  </div>
-                  <div className="space-y-1">
-                      <label className="text-[8px] font-bold text-slate-400 uppercase">Date Format</label>
-                      <div className="flex gap-1 p-1 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
-                          <button onClick={() => onUpdate({...settings, dateFormat: 'DD/MM/YYYY'})} className={`flex-1 py-1.5 rounded-lg text-[9px] font-bold transition-all ${settings.dateFormat === 'DD/MM/YYYY' ? 'bg-white dark:bg-slate-600 text-violet-600 shadow-sm' : 'text-slate-400'}`}>DMY</button>
-                          <button onClick={() => onUpdate({...settings, dateFormat: 'MM/DD/YYYY'})} className={`flex-1 py-1.5 rounded-lg text-[9px] font-bold transition-all ${settings.dateFormat === 'MM/DD/YYYY' ? 'bg-white dark:bg-slate-600 text-violet-600 shadow-sm' : 'text-slate-400'}`}>MDY</button>
-                      </div>
-                  </div>
-                </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <TimePickerField 
-                    label={t.startTime} 
-                    value={settings.defaultStartTime} 
-                    onChange={val => onUpdate({...settings, defaultStartTime: val})} 
-                    is12h={is12h}
-                    icon={<Clock className="w-5 h-5" />}
-                    colorClass="text-violet-500"
-                />
-                <TimePickerField 
-                    label={t.endTime} 
-                    value={settings.defaultEndTime} 
-                    onChange={val => onUpdate({...settings, defaultEndTime: val})} 
-                    is12h={is12h}
-                    icon={<Clock className="w-5 h-5" />}
-                    colorClass="text-rose-500"
-                />
-            </div>
-
-            <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 transition-all">
-                <div className="flex items-center gap-3">
-                    <Utensils className="text-violet-500 w-5 h-5" />
-                    <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{t.includeLunch}</span>
-                </div>
-                <button 
-                  onClick={() => onUpdate({...settings, lunchEnabledDefault: !settings.lunchEnabledDefault})}
-                  className={`w-12 h-6 rounded-full transition-all relative ${settings.lunchEnabledDefault ? 'bg-violet-600' : 'bg-slate-300 dark:bg-slate-700'}`}
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.language}</label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, language: 'en' })}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all ${settings.language === 'en' ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'}`}
                 >
-                  <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${settings.lunchEnabledDefault ? 'left-7' : 'left-1'}`}></div>
+                  EN
                 </button>
-            </div>
-        </div>
-      </CollapsibleSection>
-
-      <CollapsibleSection 
-        id="rounding" 
-        title={`${t.rounding} & ${t.overtime}`} 
-        icon={Scale} 
-        themeColor="amber"
-        isOpen={expandedSections.rounding} 
-        onToggle={() => toggleSection('rounding')}
-      >
-        <div className="space-y-4">
-          <div className="flex items-center justify-between p-2">
-            <div>
-              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{t.rounding}</p>
-              <p className="text-[10px] text-slate-400 font-medium">{t.roundingDesc}</p>
-            </div>
-            <button 
-              onClick={() => onUpdate({...settings, roundingEnabled: !settings.roundingEnabled})}
-              className={`w-12 h-6 rounded-full transition-all relative ${settings.roundingEnabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'}`}
-            >
-              <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${settings.roundingEnabled ? 'left-7' : 'left-1'}`}></div>
-            </button>
-          </div>
-          {settings.roundingEnabled && (
-            <div className="grid grid-cols-2 gap-4 animate-in fade-in duration-300">
-              <div className="space-y-1">
-                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">{t.clockInRound}</label>
-                  <input type="number" className="w-full bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-100 dark:border-slate-700 outline-none font-bold text-slate-800 dark:text-slate-100" value={settings.clockInRoundingMinutes} onChange={e => onUpdate({...settings, clockInRoundingMinutes: parseInt(e.target.value) || 0})} />
-              </div>
-              <div className="space-y-1">
-                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">{t.clockOutRound}</label>
-                  <input type="number" className="w-full bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-100 dark:border-slate-700 outline-none font-bold text-slate-800 dark:text-slate-100" value={settings.clockOutRoundingMinutes} onChange={e => onUpdate({...settings, clockOutRoundingMinutes: parseInt(e.target.value) || 0})} />
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, language: 'pt' })}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all ${settings.language === 'pt' ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'}`}
+                >
+                  PT
+                </button>
               </div>
             </div>
-          )}
 
-          <div className="h-px bg-slate-100 dark:bg-slate-800 my-2"></div>
-
-          <div className="flex items-center justify-between p-2">
-            <div>
-              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{t.overtime}</p>
-              <p className="text-[10px] text-slate-400 font-medium">{t.otEnabled}</p>
-            </div>
-            <button 
-              onClick={() => onUpdate({...settings, otEnabled: !settings.otEnabled})}
-              className={`w-12 h-6 rounded-full transition-all relative ${settings.otEnabled ? 'bg-orange-500' : 'bg-slate-300 dark:bg-slate-700'}`}
-            >
-              <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${settings.otEnabled ? 'left-7' : 'left-1'}`}></div>
-            </button>
-          </div>
-
-          {settings.otEnabled && (
-            <div className="grid grid-cols-2 gap-4 animate-in fade-in duration-300">
-              <div className="space-y-1">
-                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">{t.otThreshold}</label>
-                  <input type="number" className="w-full bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-100 dark:border-slate-700 outline-none font-bold text-slate-800 dark:text-slate-100" value={settings.otThresholdMinutes} onChange={e => onUpdate({...settings, otThresholdMinutes: parseInt(e.target.value) || 0})} />
-              </div>
-              <div className="space-y-1">
-                  <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">{t.otMultiplier}</label>
-                  <input type="number" step="0.1" className="w-full bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-100 dark:border-slate-700 outline-none font-bold text-slate-800 dark:text-slate-100" value={settings.otRateMultiplier} onChange={e => onUpdate({...settings, otRateMultiplier: parseFloat(e.target.value) || 1.0})} />
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.themeLabel}</label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, theme: 'light' })}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all ${settings.theme === 'light' ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'}`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  {t.lightMode}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, theme: 'dark' })}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all ${settings.theme === 'dark' ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'}`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  {t.darkMode}
+                </button>
               </div>
             </div>
-          )}
-        </div>
-      </CollapsibleSection>
+          </div>
 
-      <CollapsibleSection 
-        id="financials" 
-        title={t.financials} 
-        icon={DollarSign} 
-        themeColor="emerald"
-        isOpen={expandedSections.financials} 
-        onToggle={() => toggleSection('financials')}
-      >
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.hourlyRate}</label>
-              <input type="number" step="0.01" className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-emerald-500 font-bold text-slate-800 dark:text-slate-100 transition-all" value={settings.hourlyRate} onChange={e => onUpdate({...settings, hourlyRate: parseFloat(e.target.value) || 0})} />
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Time Format</label>
+              <div className="flex gap-1 p-1 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, timeFormat: '24h' })}
+                  className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold transition-all ${settings.timeFormat === '24h' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-400'}`}
+                >
+                  24H
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, timeFormat: '12h' })}
+                  className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold transition-all ${settings.timeFormat === '12h' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-400'}`}
+                >
+                  12H
+                </button>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Date Format</label>
+              <div className="flex gap-1 p-1 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, dateFormat: 'DD/MM/YYYY' })}
+                  className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold transition-all ${settings.dateFormat === 'DD/MM/YYYY' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-400'}`}
+                >
+                  DMY
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ ...settings, dateFormat: 'MM/DD/YYYY' })}
+                  className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold transition-all ${settings.dateFormat === 'MM/DD/YYYY' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-400'}`}
+                >
+                  MDY
+                </button>
+              </div>
+            </div>
           </div>
-          <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.unpaidBreak}</label>
-              <input type="number" className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-emerald-500 font-bold text-slate-800 dark:text-slate-100 transition-all" value={settings.unpaidBreakMinutes} onChange={e => onUpdate({...settings, unpaidBreakMinutes: parseInt(e.target.value) || 0})} />
-          </div>
-          <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.holidayMultiplier}</label>
-              <input type="number" step="0.1" className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-emerald-500 font-bold text-slate-800 dark:text-slate-100 transition-all" value={settings.holidayRateMultiplier} onChange={e => onUpdate({...settings, holidayRateMultiplier: parseFloat(e.target.value) || 1.0})} />
-          </div>
-          <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.holidayWorkedRate}</label>
-              <input type="number" step="0.01" className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-emerald-500 font-bold text-slate-800 dark:text-slate-100 transition-all" value={settings.holidayWorkedRate} onChange={e => onUpdate({...settings, holidayWorkedRate: parseFloat(e.target.value) || 0})} />
-          </div>
-          <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.holidayDefault}</label>
-              <input type="number" step="0.5" className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 focus:border-emerald-500 transition-all outline-none font-bold text-slate-800 dark:text-slate-100" value={settings.holidayDefaultHours} onChange={e => onUpdate({...settings, holidayDefaultHours: parseFloat(e.target.value) || 8})} />
-          </div>
-          <div className="space-y-1">
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.currencyCode}</label>
+              <input
+                type="text"
+                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-indigo-500 font-bold text-center text-slate-800 dark:text-slate-100 transition-all"
+                value={settings.currency}
+                onChange={(e) => onUpdate({ ...settings, currency: e.target.value.toUpperCase() })}
+                maxLength={3}
+              />
+            </div>
+            <div className="space-y-1">
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.weeklyGoal}</label>
-              <input type="number" className="w-full bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-emerald-500 font-bold text-slate-800 dark:text-slate-100 transition-all" value={settings.weeklyGoalHours} onChange={e => onUpdate({...settings, weeklyGoalHours: parseInt(e.target.value) || 40})} />
+              <input
+                type="number"
+                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-indigo-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                value={settings.weeklyGoalHours}
+                onChange={(e) => onUpdate({ ...settings, weeklyGoalHours: parseInt(e.target.value) || 40 })}
+              />
+            </div>
           </div>
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection 
-        id="paySchedule" 
-        title={t.paySchedule} 
-        icon={Calendar} 
-        themeColor="blue"
-        isOpen={expandedSections.paySchedule} 
-        onToggle={() => toggleSection('paySchedule')}
-      >
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payFrequency}</label>
-            <div className="grid grid-cols-2 gap-2">
-              {payFrequencyOptions.map((option) => {
-                const active = (settings.payFrequency || 'biweekly') === option.id;
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() => onUpdate({ ...settings, payFrequency: option.id })}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
-                      active
-                        ? 'bg-blue-600 text-white shadow-md'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border border-slate-100 dark:border-slate-700'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodStart}</label>
-              <input
-                type="date"
-                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
-                value={settings.payPeriodStartDate || ''}
-                onChange={(e) => onUpdate({ ...settings, payPeriodStartDate: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodPayDate}</label>
-              <input
-                type="date"
-                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
-                value={settings.payPeriodPayDate || ''}
-                onChange={(e) => onUpdate({ ...settings, payPeriodPayDate: e.target.value })}
-              />
-            </div>
-          </div>
-
-          {(settings.payFrequency === 'semimonthly' || settings.payFrequency === 'monthly') && (
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium px-1">
-              {t.payScheduleHint}
-            </p>
-          )}
-
-          {payScheduleSummary && (
-            <div className="p-3.5 bg-blue-50/70 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/60 flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
-                  {t.paySchedulePeriod}: {formatDisplayDate(payScheduleSummary.refPeriod.startStr, settings.dateFormat)} – {formatDisplayDate(payScheduleSummary.refPeriod.endStr, settings.dateFormat)}
-                </p>
-                <p className="text-[10px] font-semibold text-blue-600/80 dark:text-blue-400/80">
-                  {payScheduleSummary.offsetDays === 0
-                    ? t.payOffsetSameDay
-                    : payScheduleSummary.offsetDays > 0
-                      ? t.payOffsetDaysAfter.replace('{days}', String(payScheduleSummary.offsetDays))
-                      : t.payOffsetDaysBefore.replace('{days}', String(Math.abs(payScheduleSummary.offsetDays)))}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onUpdate({ ...settings, payPeriodStartDate: '', payPeriodPayDate: '' })}
-                className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline px-2 py-1"
-              >
-                {t.clearPaySchedule}
-              </button>
-            </div>
-          )}
-
-          {!payScheduleSummary && (settings.payPeriodStartDate || settings.payPeriodPayDate) && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => onUpdate({ ...settings, payPeriodStartDate: '', payPeriodPayDate: '' })}
-                className="text-[11px] font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 px-2 py-1"
-              >
-                {t.clearPaySchedule}
-              </button>
-            </div>
-          )}
-        </div>
-      </CollapsibleSection>
-
+      {/* Backup & Data Storage */}
       <section className="space-y-3">
         <h3 className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-[0.2em] flex items-center gap-2 px-2 py-1">
           <Zap className="w-3.5 h-3.5" />
           {t.dataStorage}
         </h3>
         <div className="grid grid-cols-2 gap-4">
-          <button onClick={exportData} className="flex flex-col items-center justify-center gap-2 bg-white dark:bg-slate-900 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm transition-all active:scale-95">
+          <button
+            type="button"
+            onClick={exportData}
+            className="flex flex-col items-center justify-center gap-2 bg-white dark:bg-slate-900 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm transition-all active:scale-95"
+          >
             <FileJson className="w-6 h-6 text-indigo-600" />
             <span className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400">{t.exportJson}</span>
           </button>
-          <button onClick={exportCSV} className="flex flex-col items-center justify-center gap-2 bg-white dark:bg-slate-900 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm transition-all active:scale-95">
+          <button
+            type="button"
+            onClick={exportCSV}
+            className="flex flex-col items-center justify-center gap-2 bg-white dark:bg-slate-900 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm transition-all active:scale-95"
+          >
             <FileSpreadsheet className="w-6 h-6 text-emerald-600" />
             <span className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400">{t.exportCsv}</span>
           </button>

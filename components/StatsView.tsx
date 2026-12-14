@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { TimeEntry, AppSettings } from '../types';
 import {
+  calculateActualClockHours,
   calculateEarningsBreakdown,
-  calculateWorkHours,
   formatDecimalToHuman,
   formatDisplayDate,
   formatDisplayTime,
@@ -10,6 +10,7 @@ import {
   formatMoney,
   getRoundedTimeRange,
 } from '../utils/timeUtils';
+import { getCompanyById, getEntrySettings } from '../utils/companyUtils';
 import {
   StatsPeriodType,
   getBiweeklyAnchorDate,
@@ -34,6 +35,7 @@ import {
   Check,
   FileSpreadsheet,
   X,
+  Building2,
 } from 'lucide-react';
 import CalendarDayModal from './CalendarDayModal';
 
@@ -174,8 +176,9 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
     const dayMap: Record<string, DaySummary> = {};
 
     periodEntries.forEach((entry) => {
-      const b = calculateEarningsBreakdown(entry, settings);
-      const baseRate = entry.hourlyRate ?? settings.hourlyRate;
+      const eff = getEntrySettings(entry, settings);
+      const b = calculateEarningsBreakdown(entry, eff);
+      const baseRate = entry.hourlyRate ?? eff.hourlyRate;
       const entryWorked = b.regularHours + b.overtimeHours + b.holidayWorkedHours;
 
       totalEarnings += b.totalPay;
@@ -194,12 +197,12 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
         regularRates.push(baseRate);
       }
       if (b.overtimeHours > 0) {
-        overtimeRates.push(baseRate * (settings.otRateMultiplier || 1.5));
+        overtimeRates.push(baseRate * (eff.otRateMultiplier || 1.5));
       }
       if (b.holidayWorkedHours > 0) {
-        const first12Rate = (settings.holidayWorkedRate || 0) > 0
-          ? settings.holidayWorkedRate
-          : baseRate * (settings.holidayRateMultiplier || 1);
+        const first12Rate = (eff.holidayWorkedRate || 0) > 0
+          ? eff.holidayWorkedRate
+          : baseRate * (eff.holidayRateMultiplier || 1);
         holidayWorkedRates.push(first12Rate);
         if (b.holidayWorkedHours > 12) {
           holidayWorkedRates.push(baseRate * 2);
@@ -406,13 +409,14 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
     });
 
     chronological.forEach((entry) => {
-      const b = calculateEarningsBreakdown(entry, settings);
+      const eff = getEntrySettings(entry, settings);
+      const b = calculateEarningsBreakdown(entry, eff);
       const isUnworkedHoliday = entry.isHoliday && !entry.holidayWorked;
       const breakMinutes = isUnworkedHoliday
         ? 0
         : entry.unpaidBreakMinutes !== undefined
           ? entry.unpaidBreakMinutes
-          : (Number(settings.unpaidBreakMinutes) || 0);
+          : (Number(eff.unpaidBreakMinutes) || 0);
 
       lines.push(
         [
@@ -656,16 +660,18 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
           {stats.periodEntries.length > 0 ? (
             <div className="space-y-4">
               {stats.periodEntries.map((entry) => {
-                const breakdown = calculateEarningsBreakdown(entry, settings);
+                const eff = getEntrySettings(entry, settings);
+                const entryCompany = getCompanyById(settings, entry.companyId);
+                const breakdown = calculateEarningsBreakdown(entry, eff);
                 const realElapsedHours = (entry.isHoliday && !entry.holidayWorked)
                   ? 0
-                  : calculateWorkHours(entry, { ...settings, holidayDefaultHours: 0 }, false);
+                  : calculateActualClockHours(entry, eff);
                 const roundedRange = entry.isHoliday
                   ? {
                       start: entry.holidayWorked ? formatDisplayTime(entry.startTime, settings.timeFormat) : '',
                       end: entry.holidayWorked ? formatDisplayTime(entry.endTime, settings.timeFormat) : '',
                     }
-                  : getRoundedTimeRange(entry, settings);
+                  : getRoundedTimeRange(entry, eff);
 
                 return (
                   <div
@@ -678,11 +684,17 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
                           {parseLocalDate(entry.date).toLocaleDateString(locale, { weekday: 'short' }).toUpperCase()},{' '}
                           {formatDisplayDate(entry.date, settings.dateFormat)}
                         </p>
-                        {entry.isHoliday && (
-                          <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-2 py-0.5 rounded uppercase mt-1 inline-block tracking-tighter">
-                            {entry.holidayWorked ? t.holidayWorked : t.holiday}
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 px-2 py-0.5 rounded">
+                            <Building2 className="w-3 h-3" />
+                            {entryCompany.name}
                           </span>
-                        )}
+                          {entry.isHoliday && (
+                            <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-2 py-0.5 rounded uppercase tracking-tighter">
+                              {entry.holidayWorked ? t.holidayWorked : t.holiday}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <p className="text-sm font-black text-indigo-600 dark:text-indigo-400">
                         {displayCurrency} {formatMoney(breakdown.totalPay)}
@@ -773,7 +785,7 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
                         </div>
                       )}
 
-                      {(breakdown.overtimeHours > 0 || (settings.otEnabled && !entry.isHoliday)) && (
+                      {(breakdown.overtimeHours > 0 || (eff.otEnabled && !entry.isHoliday)) && (
                         <div
                           className={`flex items-center justify-between ${
                             breakdown.overtimeHours > 0 ? 'opacity-100' : 'opacity-30'

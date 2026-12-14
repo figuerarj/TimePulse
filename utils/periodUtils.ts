@@ -1,4 +1,5 @@
-import { AppSettings, PayFrequency } from '../types';
+import { AppSettings, Company, PayFrequency } from '../types';
+import { getDefaultCompany } from './companyUtils';
 
 export type StatsPeriodType = 'day' | 'week' | 'biweekly' | 'month';
 
@@ -47,9 +48,15 @@ const toEndOfLocalDay = (date: Date): Date => {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
 };
 
-export const getBiweeklyAnchorDate = (settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate'>): string => {
-  if (settings.payFrequency === 'biweekly' && isValidIsoDate(settings.payPeriodStartDate)) {
-    return settings.payPeriodStartDate;
+export const getBiweeklyAnchorDate = (
+  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'companies' | 'defaultCompanyId'>
+): string => {
+  const source: Pick<AppSettings | Company, 'payFrequency' | 'payPeriodStartDate'> =
+    Array.isArray(settings.companies) && settings.companies.length > 0
+      ? getDefaultCompany(settings as AppSettings)
+      : settings;
+  if (source.payFrequency === 'biweekly' && isValidIsoDate(source.payPeriodStartDate)) {
+    return source.payPeriodStartDate;
   }
   return BIWEEKLY_ANCHOR_DATE;
 };
@@ -238,16 +245,20 @@ export interface PayScheduleSummary {
 }
 
 export const getPayScheduleSummary = (
-  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate'>
+  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate' | 'companies' | 'defaultCompanyId'>
 ): PayScheduleSummary | null => {
-  const frequency = settings.payFrequency;
+  const source: Pick<AppSettings | Company, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate'> =
+    Array.isArray(settings.companies) && settings.companies.length > 0
+      ? getDefaultCompany(settings as AppSettings)
+      : settings;
+  const frequency = source.payFrequency;
   if (!frequency) return null;
-  if (!isValidIsoDate(settings.payPeriodStartDate) || !isValidIsoDate(settings.payPeriodPayDate)) {
+  if (!isValidIsoDate(source.payPeriodStartDate) || !isValidIsoDate(source.payPeriodPayDate)) {
     return null;
   }
 
-  const anchorDate = parseLocalDate(settings.payPeriodStartDate);
-  const refPayDate = parseLocalDate(settings.payPeriodPayDate);
+  const anchorDate = parseLocalDate(source.payPeriodStartDate);
+  const refPayDate = parseLocalDate(source.payPeriodPayDate);
   const refPeriod = getPayPeriodForDate(anchorDate, frequency, anchorDate);
   const offsetDays = getCalendarDayDiff(refPeriod.end, refPayDate);
 
@@ -262,7 +273,7 @@ export const getPayScheduleSummary = (
 
 export const getWeekPayDates = (
   weekStart: Date,
-  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate'>
+  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate' | 'companies' | 'defaultCompanyId'>
 ): Date[] => {
   const schedule = getPayScheduleSummary(settings);
   if (!schedule) return [];

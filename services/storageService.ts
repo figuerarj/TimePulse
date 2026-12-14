@@ -1,11 +1,12 @@
 import { TimeEntry, AppSettings } from '../types';
+import { migrateAppData } from '../utils/companyUtils';
 
 const KEYS = {
   ENTRIES: 'tp_entries',
   SETTINGS: 'tp_settings'
 };
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   defaultStartTime: '09:00',
   defaultEndTime: '17:00',
   unpaidBreakMinutes: 0,
@@ -60,5 +61,16 @@ export const storageService = {
   
   saveSettings: (settings: AppSettings) => {
     localStorage.setItem(KEYS.SETTINGS, JSON.stringify(settings));
+  },
+
+  loadMigratedData: (): { entries: TimeEntry[]; settings: AppSettings } => {
+    const rawEntries = storageService.getEntries();
+    const rawSettings = storageService.getSettings();
+    const { entries, settings, migrated } = migrateAppData(rawEntries, rawSettings);
+    if (migrated) {
+      storageService.saveEntries(entries);
+      storageService.saveSettings(settings);
+    }
+    return { entries, settings };
   }
 };
