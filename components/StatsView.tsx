@@ -10,13 +10,15 @@ import {
   formatMoney,
   getRoundedTimeRange,
 } from '../utils/timeUtils';
-import { getCompanyById, getEntrySettings } from '../utils/companyUtils';
+import { getCompanies, getCompanyById, getDefaultCompany, getEntrySettings } from '../utils/companyUtils';
 import {
+  CustomPeriodConfig,
   StatsPeriodType,
   getBiweeklyAnchorDate,
   getCalendarWeeks,
   getOrderedWeekdays,
   getPeriodRange,
+  isValidIsoDate,
   navigatePeriod,
   parseLocalDate,
 } from '../utils/periodUtils';
@@ -110,12 +112,50 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
   const locale = settings.language === 'pt' ? 'pt-BR' : 'en-US';
   const displayCurrency = (settings.currency || '').toUpperCase();
 
+  const companies = React.useMemo(() => getCompanies(settings), [settings]);
+  const hasMultipleCompanies = companies.length > 1;
+
   const [periodType, setPeriodType] = useState<StatsPeriodType>('week');
   const [pivotDate, setPivotDate] = useState<Date>(() => new Date());
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('all');
   const [selectedDateStr, setSelectedDateStr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [manualCopyText, setManualCopyText] = useState<string | null>(null);
   const manualTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const effectiveCompanyFilter = React.useMemo(() => {
+    if (!hasMultipleCompanies) return 'all';
+    if (selectedCompanyId !== 'all' && companies.some((c) => c.id === selectedCompanyId)) {
+      return selectedCompanyId;
+    }
+    return 'all';
+  }, [hasMultipleCompanies, selectedCompanyId, companies]);
+
+  const activeCompany = React.useMemo(
+    () =>
+      effectiveCompanyFilter !== 'all'
+        ? getCompanyById(settings, effectiveCompanyFilter)
+        : getDefaultCompany(settings),
+    [settings, effectiveCompanyFilter]
+  );
+
+  const customPeriodConfig: CustomPeriodConfig | null = React.useMemo(() => {
+    if (activeCompany.payFrequency !== 'custom') return null;
+    if (!isValidIsoDate(activeCompany.payPeriodStartDate) || !isValidIsoDate(activeCompany.payCustomEndDate)) {
+      return null;
+    }
+    if (activeCompany.payCustomEndDate < activeCompany.payPeriodStartDate) {
+      return null;
+    }
+    return {
+      startStr: activeCompany.payPeriodStartDate,
+      endStr: activeCompany.payCustomEndDate,
+      repeat: Boolean(activeCompany.payCustomRepeat),
+    };
+  }, [activeCompany]);
+
+  const effectivePeriodType: StatsPeriodType =
+    periodType === 'custom' && !customPeriodConfig ? 'week' : periodType;
 
   useEffect(() => {
     if (manualCopyText !== null && manualTextareaRef.current) {
@@ -125,29 +165,41 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
   }, [manualCopyText]);
 
   const biweeklyAnchorDate = React.useMemo(
-    () => getBiweeklyAnchorDate(settings),
-    [settings.payFrequency, settings.payPeriodStartDate]
+    () => getBiweeklyAnchorDate(settings, effectiveCompanyFilter),
+    [settings, effectiveCompanyFilter]
   );
 
   const currentRange = React.useMemo(
-    () => getPeriodRange(periodType, pivotDate, biweeklyAnchorDate),
-    [periodType, pivotDate, biweeklyAnchorDate]
+    () => getPeriodRange(effectivePeriodType, pivotDate, biweeklyAnchorDate, customPeriodConfig),
+    [effectivePeriodType, pivotDate, biweeklyAnchorDate, customPeriodConfig]
   );
 
   useEffect(() => {
     setManualCopyText(null);
     setCopied(false);
     setSelectedDateStr(null);
-  }, [periodType, currentRange.startStr, currentRange.endStr]);
+  }, [effectivePeriodType, currentRange.startStr, currentRange.endStr, effectiveCompanyFilter]);
+
+  const canNavigatePeriod = !(
+    effectivePeriodType === 'custom' &&
+    customPeriodConfig &&
+    !customPeriodConfig.repeat
+  );
 
   const handleNavigate = (offset: number) => {
-    setPivotDate((prev) => navigatePeriod(periodType, prev, offset));
+    if (!canNavigatePeriod) return;
+    setPivotDate((prev) => navigatePeriod(effectivePeriodType, prev, offset, customPeriodConfig));
   };
 
   const resetToToday = () => setPivotDate(new Date());
 
+  const companyFilteredEntries = React.useMemo(() => {
+    if (effectiveCompanyFilter === 'all') return entries;
+    return entries.filter((e) => getCompanyById(settings, e.companyId).id === effectiveCompanyFilter);
+  }, [entries, settings, effectiveCompanyFilter]);
+
   const stats = React.useMemo(() => {
-    const periodEntries = entries
+    const periodEntries = companyFilteredEntries
       .filter((e) => e.date >= currentRange.startStr && e.date <= currentRange.endStr)
       .sort((a, b) => {
         const dateCmp = b.date.localeCompare(a.date);
@@ -174,9 +226,14 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
 
     const workedDates = new Set<string>();
     const dayMap: Record<string, DaySummary> = {};
+    const companyAccumMap = new Map<
+      string,
+      { hours: number; pay: number; workedDates: Set<string> }
+    >();
 
     periodEntries.forEach((entry) => {
       const eff = getEntrySettings(entry, settings);
+      const entryCompany = getCompanyById(settings, entry.companyId);
       const b = calculateEarningsBreakdown(entry, eff);
       const baseRate = entry.hourlyRate ?? eff.hourlyRate;
       const entryWorked = b.regularHours + b.overtimeHours + b.holidayWorkedHours;
@@ -192,6 +249,20 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
       holidayPaidHours += b.holidayPaidHours;
       holidayPaidPay += b.holidayPaidPay;
       totalGrossHours += b.totalHours;
+
+      if (hasMultipleCompanies && effectiveCompanyFilter === 'all') {
+        const existing = companyAccumMap.get(entryCompany.id) || {
+          hours: 0,
+          pay: 0,
+          workedDates: new Set<string>(),
+        };
+        existing.hours += b.totalHours;
+        existing.pay += b.totalPay;
+        if (entryWorked > 0) {
+          existing.workedDates.add(entry.date);
+        }
+        companyAccumMap.set(entryCompany.id, existing);
+      }
 
       if (b.regularHours > 0) {
         regularRates.push(baseRate);
@@ -247,9 +318,9 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
     });
 
     const calendarWeeks =
-      periodType === 'day'
+      effectivePeriodType === 'day'
         ? []
-        : getCalendarWeeks(periodType, currentRange).map((weekCells) => {
+        : getCalendarWeeks(effectivePeriodType, currentRange).map((weekCells) => {
             let wRegular = 0;
             let wOvertime = 0;
             let wHoliday = 0;
@@ -305,6 +376,21 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
       },
     ].filter((row) => row.hours > 0 || row.pay > 0);
 
+    const companyBreakdown =
+      hasMultipleCompanies && effectiveCompanyFilter === 'all'
+        ? companies
+            .filter((c) => companyAccumMap.has(c.id))
+            .map((c) => {
+              const acc = companyAccumMap.get(c.id)!;
+              return {
+                company: c,
+                hours: acc.hours,
+                pay: acc.pay,
+                workedDays: acc.workedDates.size,
+              };
+            })
+        : [];
+
     return {
       periodEntries,
       totalEarnings,
@@ -317,8 +403,9 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
       workedDays: workedDates.size,
       calendarWeeks,
       summaryRows,
+      companyBreakdown,
     };
-  }, [entries, settings, currentRange, periodType, t]);
+  }, [companyFilteredEntries, settings, companies, hasMultipleCompanies, effectiveCompanyFilter, currentRange, effectivePeriodType, t]);
 
   const orderedWeekdays = React.useMemo(
     () => getOrderedWeekdays(t.daysShort),
@@ -332,7 +419,7 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
   };
 
   const periodSubtitle = React.useMemo(() => {
-    switch (periodType) {
+    switch (effectivePeriodType) {
       case 'day':
         return t.periodDay;
       case 'week':
@@ -341,22 +428,24 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
         return t.periodBiweekly;
       case 'month':
         return t.periodMonth;
+      case 'custom':
+        return t.periodCustom;
     }
-  }, [periodType, t]);
+  }, [effectivePeriodType, t]);
 
   const rangeDisplay = React.useMemo(() => {
-    if (periodType === 'day') {
+    if (effectivePeriodType === 'day') {
       const weekday = currentRange.start.toLocaleDateString(locale, { weekday: 'short' });
       return `${weekday}, ${formatDisplayDate(currentRange.startStr, settings.dateFormat)}`;
     }
-    if (periodType === 'month') {
+    if (effectivePeriodType === 'month') {
       return currentRange.start.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
     }
     if (currentRange.start.getFullYear() !== currentRange.end.getFullYear()) {
       return `${formatDisplayDate(currentRange.startStr, settings.dateFormat)} - ${formatDisplayDate(currentRange.endStr, settings.dateFormat)}`;
     }
     return `${formatShortDay(currentRange.start)} - ${formatShortDay(currentRange.end)}`;
-  }, [periodType, currentRange, locale, settings.dateFormat]);
+  }, [effectivePeriodType, currentRange, locale, settings.dateFormat]);
 
   const buildCopyText = (): string => {
     const startFormatted = formatDisplayDate(currentRange.startStr, settings.dateFormat);
@@ -389,17 +478,31 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
     lines.push('');
 
     lines.push(
-      [
-        t.date,
-        t.csvStart,
-        t.csvEnd,
-        t.csvBreak,
-        t.regular,
-        t.overtime,
-        t.holidayWorked,
-        `${t.holidayPaidLabel} (${t.summaryHours})`,
-        t.summaryAmount,
-      ].join('\t')
+      (hasMultipleCompanies
+        ? [
+            t.date,
+            t.company,
+            t.csvStart,
+            t.csvEnd,
+            t.csvBreak,
+            t.regular,
+            t.overtime,
+            t.holidayWorked,
+            `${t.holidayPaidLabel} (${t.summaryHours})`,
+            t.summaryAmount,
+          ]
+        : [
+            t.date,
+            t.csvStart,
+            t.csvEnd,
+            t.csvBreak,
+            t.regular,
+            t.overtime,
+            t.holidayWorked,
+            `${t.holidayPaidLabel} (${t.summaryHours})`,
+            t.summaryAmount,
+          ]
+      ).join('\t')
     );
 
     const chronological = [...stats.periodEntries].sort((a, b) => {
@@ -410,6 +513,7 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
 
     chronological.forEach((entry) => {
       const eff = getEntrySettings(entry, settings);
+      const entryCompany = getCompanyById(settings, entry.companyId);
       const b = calculateEarningsBreakdown(entry, eff);
       const isUnworkedHoliday = entry.isHoliday && !entry.holidayWorked;
       const breakMinutes = isUnworkedHoliday
@@ -418,19 +522,32 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
           ? entry.unpaidBreakMinutes
           : (Number(eff.unpaidBreakMinutes) || 0);
 
-      lines.push(
-        [
-          formatDisplayDate(entry.date, settings.dateFormat),
-          isUnworkedHoliday ? '—' : formatDisplayTime(entry.startTime, settings.timeFormat),
-          isUnworkedHoliday ? '—' : formatDisplayTime(entry.endTime, settings.timeFormat),
-          String(breakMinutes),
-          formatPlainDecimal(b.regularHours),
-          formatPlainDecimal(b.overtimeHours),
-          formatPlainDecimal(b.holidayWorkedHours),
-          formatPlainDecimal(b.holidayPaidHours),
-          formatPlainDecimal(b.totalPay),
-        ].join('\t')
-      );
+      const cols = hasMultipleCompanies
+        ? [
+            formatDisplayDate(entry.date, settings.dateFormat),
+            entryCompany.name,
+            isUnworkedHoliday ? '—' : formatDisplayTime(entry.startTime, settings.timeFormat),
+            isUnworkedHoliday ? '—' : formatDisplayTime(entry.endTime, settings.timeFormat),
+            String(breakMinutes),
+            formatPlainDecimal(b.regularHours),
+            formatPlainDecimal(b.overtimeHours),
+            formatPlainDecimal(b.holidayWorkedHours),
+            formatPlainDecimal(b.holidayPaidHours),
+            formatPlainDecimal(b.totalPay),
+          ]
+        : [
+            formatDisplayDate(entry.date, settings.dateFormat),
+            isUnworkedHoliday ? '—' : formatDisplayTime(entry.startTime, settings.timeFormat),
+            isUnworkedHoliday ? '—' : formatDisplayTime(entry.endTime, settings.timeFormat),
+            String(breakMinutes),
+            formatPlainDecimal(b.regularHours),
+            formatPlainDecimal(b.overtimeHours),
+            formatPlainDecimal(b.holidayWorkedHours),
+            formatPlainDecimal(b.holidayPaidHours),
+            formatPlainDecimal(b.totalPay),
+          ];
+
+      lines.push(cols.join('\t'));
     });
 
     return lines.join('\n');
@@ -452,12 +569,20 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
     }
   };
 
-  const periodOptions: { id: StatsPeriodType; label: string }[] = [
-    { id: 'day', label: t.periodDay },
-    { id: 'week', label: t.periodWeek },
-    { id: 'biweekly', label: t.periodBiweekly },
-    { id: 'month', label: t.periodMonth },
-  ];
+  const periodOptions: { id: StatsPeriodType; label: string }[] = customPeriodConfig
+    ? [
+        { id: 'day', label: t.periodDay },
+        { id: 'week', label: t.periodWeek },
+        { id: 'biweekly', label: t.periodBiweekly },
+        { id: 'month', label: t.periodMonth },
+        { id: 'custom', label: t.periodCustom },
+      ]
+    : [
+        { id: 'day', label: t.periodDay },
+        { id: 'week', label: t.periodWeek },
+        { id: 'biweekly', label: t.periodBiweekly },
+        { id: 'month', label: t.periodMonth },
+      ];
 
   const periodTotalLine = formatHoursBreakdownLine(
     'Total',
@@ -485,15 +610,19 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
         </button>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-100 dark:border-slate-800 grid grid-cols-4 gap-1 shadow-sm">
+      <div
+        className={`bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm ${
+          customPeriodConfig ? 'flex flex-wrap gap-1' : 'grid grid-cols-4 gap-1'
+        }`}
+      >
         {periodOptions.map((option) => {
-          const active = periodType === option.id;
+          const active = effectivePeriodType === option.id;
           return (
             <button
               key={option.id}
               type="button"
               onClick={() => setPeriodType(option.id)}
-              className={`py-2 px-2 rounded-xl text-[11px] font-bold transition-all ${
+              className={`${customPeriodConfig ? 'flex-auto whitespace-nowrap ' : ''}py-2 px-2 rounded-xl text-[11px] font-bold transition-all ${
                 active
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -505,11 +634,47 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
         })}
       </div>
 
+      {hasMultipleCompanies && (
+        <div className="bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-100 dark:border-slate-800 flex flex-wrap gap-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setSelectedCompanyId('all')}
+            className={`flex-auto text-center whitespace-nowrap py-2 px-2.5 rounded-xl text-[10px] font-bold transition-all ${
+              effectiveCompanyFilter === 'all'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            {t.allCompanies}
+          </button>
+          {companies.map((c) => {
+            const active = effectiveCompanyFilter === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setSelectedCompanyId(c.id)}
+                className={`flex-auto text-center whitespace-nowrap py-2 px-2.5 rounded-xl text-[10px] font-bold transition-all ${
+                  active
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {c.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between shadow-sm">
         <button
           type="button"
+          disabled={!canNavigatePeriod}
           onClick={() => handleNavigate(-1)}
-          className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-indigo-600 transition-colors"
+          className={`p-2 rounded-xl text-indigo-600 transition-colors ${
+            canNavigatePeriod ? 'hover:bg-slate-50 dark:hover:bg-slate-800' : 'opacity-30 cursor-not-allowed'
+          }`}
         >
           <ChevronLeft className="w-6 h-6" />
         </button>
@@ -521,14 +686,17 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
         </div>
         <button
           type="button"
+          disabled={!canNavigatePeriod}
           onClick={() => handleNavigate(1)}
-          className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-indigo-600 transition-colors"
+          className={`p-2 rounded-xl text-indigo-600 transition-colors ${
+            canNavigatePeriod ? 'hover:bg-slate-50 dark:hover:bg-slate-800' : 'opacity-30 cursor-not-allowed'
+          }`}
         >
           <ChevronRight className="w-6 h-6" />
         </button>
       </div>
 
-      {periodType !== 'day' ? (
+      {effectivePeriodType !== 'day' ? (
         <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
@@ -943,9 +1111,38 @@ const StatsView: React.FC<StatsViewProps> = ({ entries, settings, onEdit, onDele
         )}
       </div>
 
+      {hasMultipleCompanies && effectiveCompanyFilter === 'all' && stats.companyBreakdown.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">
+          <div className="flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-indigo-500" />
+            <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm uppercase tracking-wide">
+              {t.earningsByCompany}
+            </h3>
+          </div>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {stats.companyBreakdown.map((item) => (
+              <div key={item.company.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
+                    {item.company.name}
+                  </p>
+                  <p className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                    {formatHours(item.hours)}h · {item.workedDays}{' '}
+                    {item.workedDays === 1 ? t.daySingular : t.dayPlural}
+                  </p>
+                </div>
+                <p className="text-sm font-black text-indigo-600 dark:text-indigo-400 tabular-nums flex-shrink-0">
+                  {displayCurrency} {formatMoney(item.pay)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <CalendarDayModal
         dateStr={selectedDateStr}
-        entries={entries}
+        entries={companyFilteredEntries}
         settings={settings}
         onClose={() => setSelectedDateStr(null)}
         onEdit={onEdit}

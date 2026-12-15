@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AppSettings, Company, PayFrequency } from '../types';
 import { formatDisplayDate } from '../utils/timeUtils';
-import { getPayPeriodForDate, isValidIsoDate, parseLocalDate } from '../utils/periodUtils';
+import { getPayScheduleSummary, isValidIsoDate } from '../utils/periodUtils';
 import { translations } from '../utils/translations';
 import TimePickerField from './ui/TimePickerField';
 import ConfirmModal from './ConfirmModal';
@@ -35,14 +35,6 @@ interface CompanySettingsViewProps {
   onBack: () => void;
 }
 
-const MS_PER_DAY = 86400000;
-
-const getCalendarDayDiff = (from: Date, to: Date): number => {
-  const utcFrom = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
-  const utcTo = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
-  return Math.round((utcTo - utcFrom) / MS_PER_DAY);
-};
-
 const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
   company,
   settings,
@@ -62,24 +54,26 @@ const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const payFrequencyOptions: { id: PayFrequency; label: string }[] = [
+    { id: 'daily', label: t.freqDaily },
     { id: 'weekly', label: t.freqWeekly },
     { id: 'biweekly', label: t.freqBiweekly },
     { id: 'semimonthly', label: t.freqSemimonthly },
     { id: 'monthly', label: t.freqMonthly },
+    { id: 'custom', label: t.freqCustom },
   ];
 
-  const payScheduleSummary = React.useMemo(() => {
-    const frequency = company.payFrequency;
-    if (!frequency) return null;
-    if (!isValidIsoDate(company.payPeriodStartDate) || !isValidIsoDate(company.payPeriodPayDate)) {
-      return null;
-    }
-    const anchorDate = parseLocalDate(company.payPeriodStartDate);
-    const refPayDate = parseLocalDate(company.payPeriodPayDate);
-    const refPeriod = getPayPeriodForDate(anchorDate, frequency, anchorDate);
-    const offsetDays = getCalendarDayDiff(refPeriod.end, refPayDate);
-    return { refPeriod, offsetDays };
-  }, [company.payFrequency, company.payPeriodStartDate, company.payPeriodPayDate]);
+  const activeFrequency: PayFrequency = company.payFrequency || 'biweekly';
+
+  const payScheduleSummary = React.useMemo(
+    () => getPayScheduleSummary(settings, company),
+    [settings, company]
+  );
+
+  const isInvalidCustomSchedule =
+    activeFrequency === 'custom' &&
+    isValidIsoDate(company.payPeriodStartDate) &&
+    isValidIsoDate(company.payCustomEndDate) &&
+    company.payCustomEndDate < company.payPeriodStartDate;
 
   const canDelete = !isNew && entryCount === 0 && totalCompanies > 1;
   const deleteDisabledReason =
@@ -188,12 +182,22 @@ const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payFrequency}</label>
             <div className="grid grid-cols-2 gap-2">
               {payFrequencyOptions.map((option) => {
-                const active = (company.payFrequency || 'biweekly') === option.id;
+                const active = activeFrequency === option.id;
                 return (
                   <button
                     key={option.id}
                     type="button"
-                    onClick={() => onChange({ ...company, payFrequency: option.id })}
+                    onClick={() => {
+                      if (option.id === 'daily') {
+                        onChange({
+                          ...company,
+                          payFrequency: 'daily',
+                          payDailyOffsetDays: company.payDailyOffsetDays ?? 0,
+                        });
+                      } else {
+                        onChange({ ...company, payFrequency: option.id });
+                      }
+                    }}
                     className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
                       active
                         ? 'bg-blue-600 text-white shadow-md'
@@ -207,67 +211,229 @@ const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodStart}</label>
-              <input
-                type="date"
-                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
-                value={company.payPeriodStartDate || ''}
-                onChange={(e) => onChange({ ...company, payPeriodStartDate: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodPayDate}</label>
-              <input
-                type="date"
-                className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
-                value={company.payPeriodPayDate || ''}
-                onChange={(e) => onChange({ ...company, payPeriodPayDate: e.target.value })}
-              />
-            </div>
-          </div>
-
-          {(company.payFrequency === 'semimonthly' || company.payFrequency === 'monthly') && (
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium px-1">
-              {t.payScheduleHint}
-            </p>
-          )}
-
-          {payScheduleSummary && (
-            <div className="p-3.5 bg-blue-50/70 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/60 flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
-                  {t.paySchedulePeriod}: {formatDisplayDate(payScheduleSummary.refPeriod.startStr, settings.dateFormat)} – {formatDisplayDate(payScheduleSummary.refPeriod.endStr, settings.dateFormat)}
-                </p>
-                <p className="text-[10px] font-semibold text-blue-600/80 dark:text-blue-400/80">
-                  {payScheduleSummary.offsetDays === 0
-                    ? t.payOffsetSameDay
-                    : payScheduleSummary.offsetDays > 0
-                      ? t.payOffsetDaysAfter.replace('{days}', String(payScheduleSummary.offsetDays))
-                      : t.payOffsetDaysBefore.replace('{days}', String(Math.abs(payScheduleSummary.offsetDays)))}
-                </p>
+          {activeFrequency === 'daily' ? (
+            <>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  {t.payDailyOffsetLabel}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                  value={company.payDailyOffsetDays === undefined ? '' : company.payDailyOffsetDays}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    onChange({
+                      ...company,
+                      payDailyOffsetDays: raw === '' ? undefined : Math.max(0, parseInt(raw, 10) || 0),
+                    });
+                  }}
+                />
               </div>
-              <button
-                type="button"
-                onClick={() => onChange({ ...company, payPeriodStartDate: '', payPeriodPayDate: '' })}
-                className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline px-2 py-1"
-              >
-                {t.clearPaySchedule}
-              </button>
-            </div>
-          )}
 
-          {!payScheduleSummary && (company.payPeriodStartDate || company.payPeriodPayDate) && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => onChange({ ...company, payPeriodStartDate: '', payPeriodPayDate: '' })}
-                className="text-[11px] font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 px-2 py-1"
-              >
-                {t.clearPaySchedule}
-              </button>
-            </div>
+              {payScheduleSummary && (
+                <div className="p-3.5 bg-blue-50/70 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/60 flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
+                      {t.paySchedulePeriod}: {t.freqDaily}
+                    </p>
+                    <p className="text-[10px] font-semibold text-blue-600/80 dark:text-blue-400/80">
+                      {payScheduleSummary.offsetDays === 0
+                        ? t.payDailySameDay
+                        : payScheduleSummary.offsetDays === 1
+                          ? t.payDailyOneDayAfter
+                          : t.payDailyDaysAfter.replace('{days}', String(payScheduleSummary.offsetDays))}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ...company, payDailyOffsetDays: undefined })}
+                    className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline px-2 py-1"
+                  >
+                    {t.clearPaySchedule}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : activeFrequency === 'custom' ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.startDate}</label>
+                  <input
+                    type="date"
+                    className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                    value={company.payPeriodStartDate || ''}
+                    onChange={(e) => onChange({ ...company, payPeriodStartDate: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.endDate}</label>
+                  <input
+                    type="date"
+                    className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                    value={company.payCustomEndDate || ''}
+                    onChange={(e) => onChange({ ...company, payCustomEndDate: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodPayDate}</label>
+                  <input
+                    type="date"
+                    className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                    value={company.payPeriodPayDate || ''}
+                    onChange={(e) => onChange({ ...company, payPeriodPayDate: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">{t.repeatCycle}</span>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...company, payCustomRepeat: !company.payCustomRepeat })}
+                  className={`w-12 h-6 rounded-full transition-all relative flex-shrink-0 ${
+                    company.payCustomRepeat ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <div
+                    className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${
+                      company.payCustomRepeat ? 'left-7' : 'left-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {isInvalidCustomSchedule && (
+                <div className="flex items-center gap-2 px-3.5 py-2.5 bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 rounded-2xl text-rose-600 dark:text-rose-400 text-xs font-bold">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{t.invalidDateRange}</span>
+                </div>
+              )}
+
+              {payScheduleSummary && (
+                <div className="p-3.5 bg-blue-50/70 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/60 flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
+                      {t.paySchedulePeriod}: {formatDisplayDate(payScheduleSummary.refPeriod.startStr, settings.dateFormat)} – {formatDisplayDate(payScheduleSummary.refPeriod.endStr, settings.dateFormat)}
+                      {payScheduleSummary.customDurationDays !== undefined && (
+                        <> ({payScheduleSummary.customDurationDays} {payScheduleSummary.customDurationDays === 1 ? t.daySingular : t.dayPlural})</>
+                      )}
+                    </p>
+                    <p className="text-[10px] font-semibold text-blue-600/80 dark:text-blue-400/80">
+                      {payScheduleSummary.offsetDays === 0
+                        ? t.payOffsetSameDay
+                        : payScheduleSummary.offsetDays > 0
+                          ? t.payOffsetDaysAfter.replace('{days}', String(payScheduleSummary.offsetDays))
+                          : t.payOffsetDaysBefore.replace('{days}', String(Math.abs(payScheduleSummary.offsetDays)))}{' '}
+                      · {payScheduleSummary.customRepeat ? t.repeatCycleOn : t.repeatCycleOff}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...company,
+                        payPeriodStartDate: '',
+                        payCustomEndDate: '',
+                        payPeriodPayDate: '',
+                        payCustomRepeat: false,
+                      })
+                    }
+                    className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline px-2 py-1"
+                  >
+                    {t.clearPaySchedule}
+                  </button>
+                </div>
+              )}
+
+              {!payScheduleSummary && (company.payPeriodStartDate || company.payCustomEndDate || company.payPeriodPayDate) && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...company,
+                        payPeriodStartDate: '',
+                        payCustomEndDate: '',
+                        payPeriodPayDate: '',
+                        payCustomRepeat: false,
+                      })
+                    }
+                    className="text-[11px] font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 px-2 py-1"
+                  >
+                    {t.clearPaySchedule}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodStart}</label>
+                  <input
+                    type="date"
+                    className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                    value={company.payPeriodStartDate || ''}
+                    onChange={(e) => onChange({ ...company, payPeriodStartDate: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.payPeriodPayDate}</label>
+                  <input
+                    type="date"
+                    className="w-full bg-slate-50 dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:border-blue-500 font-bold text-slate-800 dark:text-slate-100 transition-all"
+                    value={company.payPeriodPayDate || ''}
+                    onChange={(e) => onChange({ ...company, payPeriodPayDate: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              {(activeFrequency === 'semimonthly' || activeFrequency === 'monthly') && (
+                <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium px-1">
+                  {t.payScheduleHint}
+                </p>
+              )}
+
+              {payScheduleSummary && (
+                <div className="p-3.5 bg-blue-50/70 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/60 flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
+                      {t.paySchedulePeriod}: {formatDisplayDate(payScheduleSummary.refPeriod.startStr, settings.dateFormat)} – {formatDisplayDate(payScheduleSummary.refPeriod.endStr, settings.dateFormat)}
+                    </p>
+                    <p className="text-[10px] font-semibold text-blue-600/80 dark:text-blue-400/80">
+                      {payScheduleSummary.offsetDays === 0
+                        ? t.payOffsetSameDay
+                        : payScheduleSummary.offsetDays > 0
+                          ? t.payOffsetDaysAfter.replace('{days}', String(payScheduleSummary.offsetDays))
+                          : t.payOffsetDaysBefore.replace('{days}', String(Math.abs(payScheduleSummary.offsetDays)))}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ...company, payPeriodStartDate: '', payPeriodPayDate: '' })}
+                    className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline px-2 py-1"
+                  >
+                    {t.clearPaySchedule}
+                  </button>
+                </div>
+              )}
+
+              {!payScheduleSummary && (company.payPeriodStartDate || company.payPeriodPayDate) && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ...company, payPeriodStartDate: '', payPeriodPayDate: '' })}
+                    className="text-[11px] font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 px-2 py-1"
+                  >
+                    {t.clearPaySchedule}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
 

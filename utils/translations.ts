@@ -176,7 +176,19 @@ export const translations = {
     entriesCountPlural: "entries",
     companyNameRequired: "Please enter a company name.",
     saveCompany: "Save Company",
-    shiftAndBreak: "Shift, Break & Lunch"
+    shiftAndBreak: "Shift, Break & Lunch",
+    allCompanies: "All",
+    earningsByCompany: "Earnings by Company",
+    freqDaily: "Daily",
+    freqCustom: "Custom",
+    payDailyOffsetLabel: "Paid how many days later",
+    payDailySameDay: "Paid on the same day",
+    payDailyOneDayAfter: "+1 day after work day",
+    payDailyDaysAfter: "+{days} days after work day",
+    repeatCycle: "Repeat cycle (same duration)",
+    repeatCycleOn: "Repeating cycle",
+    repeatCycleOff: "Single period (no repeat)",
+    periodCustom: "Custom"
   },
   pt: {
     hello: "Olá",
@@ -355,6 +367,18 @@ export const translations = {
     entriesCountPlural: "registros",
     companyNameRequired: "Informe o nome da empresa.",
     saveCompany: "Salvar Empresa",
-    shiftAndBreak: "Horário, Pausa e Almoço"
+    shiftAndBreak: "Horário, Pausa e Almoço",
+    allCompanies: "Todas",
+    earningsByCompany: "Ganhos por Empresa",
+    freqDaily: "Diário",
+    freqCustom: "Personalizado",
+    payDailyOffsetLabel: "Pago quantos dias depois",
+    payDailySameDay: "Pago no mesmo dia",
+    payDailyOneDayAfter: "+1 dia após o dia trabalhado",
+    payDailyDaysAfter: "+{days} dias após o dia trabalhado",
+    repeatCycle: "Repetir ciclo (mesma duração)",
+    repeatCycleOn: "Ciclo repetitivo",
+    repeatCycleOff: "Período único (sem repetição)",
+    periodCustom: "Personalizado"
   }
 };

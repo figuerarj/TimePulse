@@ -18,7 +18,7 @@ export interface TimeEntry {
   lunchEnabled: boolean;
 }
 
-export type PayFrequency = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly';
+export type PayFrequency = 'daily' | 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'custom';
 
 export interface Company {
   id: string;
@@ -31,6 +31,9 @@ export interface Company {
   payFrequency?: PayFrequency;
   payPeriodStartDate?: string;
   payPeriodPayDate?: string;
+  payDailyOffsetDays?: number;
+  payCustomEndDate?: string;
+  payCustomRepeat?: boolean;
   roundingEnabled: boolean;
   clockInRoundingMinutes: number;
   clockOutRoundingMinutes: number;
@@ -67,6 +70,9 @@ export interface AppSettings {
   payFrequency?: PayFrequency;
   payPeriodStartDate?: string;
   payPeriodPayDate?: string;
+  payDailyOffsetDays?: number;
+  payCustomEndDate?: string;
+  payCustomRepeat?: boolean;
   companies?: Company[];
   defaultCompanyId?: string;
 }

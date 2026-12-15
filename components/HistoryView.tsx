@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { TimeEntry, AppSettings } from '../types';
 import { calculateActualClockHours, calculateWorkHours, formatDisplayDate, formatDisplayTime, calculateEarnings, calculateEarningsBreakdown, getRoundedTimeRange, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
-import { getCompanyById, getEntrySettings } from '../utils/companyUtils';
+import { getCompanies, getCompanyById, getEntrySettings } from '../utils/companyUtils';
 import {
   formatHoursBreakdownLine,
   getBiweeklyAnchorDate,
@@ -161,8 +161,12 @@ interface HistoryViewProps {
 }
 
 const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, onDelete, onAdd }) => {
+  const companies = React.useMemo(() => getCompanies(settings), [settings]);
+  const hasMultipleCompanies = companies.length > 1;
+
   const [search, setSearch] = useState('');
   const [periodFilter, setPeriodFilter] = useState<HistoryPeriodFilter>('all');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('all');
   const [pivotDate, setPivotDate] = useState<Date>(() => new Date());
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -170,9 +174,17 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
   const locale = settings.language === 'pt' ? 'pt-BR' : 'en-US';
   const displayCurrency = (settings.currency || '').toUpperCase();
 
+  const effectiveCompanyFilter = React.useMemo(() => {
+    if (!hasMultipleCompanies) return 'all';
+    if (selectedCompanyId !== 'all' && companies.some((c) => c.id === selectedCompanyId)) {
+      return selectedCompanyId;
+    }
+    return 'all';
+  }, [hasMultipleCompanies, selectedCompanyId, companies]);
+
   const biweeklyAnchorDate = React.useMemo(
-    () => getBiweeklyAnchorDate(settings),
-    [settings.payFrequency, settings.payPeriodStartDate]
+    () => getBiweeklyAnchorDate(settings, effectiveCompanyFilter),
+    [settings, effectiveCompanyFilter]
   );
 
   const periodRange = React.useMemo(() => {
@@ -188,11 +200,15 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
     isValidIsoDate(customTo) &&
     customTo < customFrom;
 
-  const isFiltered = periodFilter !== 'all' || search.trim().length > 0;
+  const isFiltered =
+    periodFilter !== 'all' ||
+    search.trim().length > 0 ||
+    effectiveCompanyFilter !== 'all';
 
   const handleClearFilters = () => {
     setSearch('');
     setPeriodFilter('all');
+    setSelectedCompanyId('all');
     setPivotDate(new Date());
     setCustomFrom('');
     setCustomTo('');
@@ -233,6 +249,12 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
     const lowered = trimmed.toLowerCase();
 
     return entries.filter((e) => {
+      if (effectiveCompanyFilter !== 'all') {
+        if (getCompanyById(settings, e.companyId).id !== effectiveCompanyFilter) {
+          return false;
+        }
+      }
+
       if (trimmed) {
         const matchesRawDate = (e.date || '').includes(trimmed);
         const matchesFormattedDate = formatDisplayDate(e.date, settings.dateFormat).includes(trimmed);
@@ -254,7 +276,7 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
 
       return true;
     });
-  }, [entries, search, settings.dateFormat, periodRange, periodFilter, customFrom, customTo, isInvalidCustomRange]);
+  }, [entries, settings, effectiveCompanyFilter, search, periodRange, periodFilter, customFrom, customTo, isInvalidCustomRange]);
 
   const filteredTotals = React.useMemo(() => {
     let regularHours = 0;
@@ -390,6 +412,39 @@ const HistoryView: React.FC<HistoryViewProps> = ({ entries, settings, onEdit, on
             );
           })}
         </div>
+
+        {hasMultipleCompanies && (
+          <div className="bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-100 dark:border-slate-800 flex flex-wrap gap-1 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setSelectedCompanyId('all')}
+              className={`flex-auto text-center whitespace-nowrap py-2 px-2.5 rounded-xl text-[10px] font-bold transition-all ${
+                effectiveCompanyFilter === 'all'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t.allCompanies}
+            </button>
+            {companies.map((c) => {
+              const active = effectiveCompanyFilter === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedCompanyId(c.id)}
+                  className={`flex-auto text-center whitespace-nowrap py-2 px-2.5 rounded-xl text-[10px] font-bold transition-all ${
+                    active
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {c.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {(periodFilter === 'week' || periodFilter === 'biweekly' || periodFilter === 'month') && (
           <div className="bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between shadow-sm">

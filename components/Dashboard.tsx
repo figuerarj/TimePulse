@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { TimeEntry, AppSettings } from '../types';
 import { calculateWorkHours, calculateEarnings, calculateOvertimeMinutes, getRoundedTimeRange, formatDisplayTime, formatDecimalToHuman, formatMoney, formatHours } from '../utils/timeUtils';
-import { getEntrySettings } from '../utils/companyUtils';
+import { getCompanies, getCompanyById, getDefaultCompany, getEntrySettings } from '../utils/companyUtils';
 import { getWeekPayDates } from '../utils/periodUtils';
 import { translations } from '../utils/translations';
 import { Clock, Calendar, Briefcase, PlusCircle, Umbrella, Wallet, ArrowUpRight, Zap } from 'lucide-react';
@@ -54,7 +54,44 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
     const goalProgress = Math.min(100, (totalWeekHours / goalHours) * 100);
     const goalPercent = Math.round((totalWeekHours / goalHours) * 100);
     const remainingHours = Math.max(0, goalHours - totalWeekHours);
-    const payDates = getWeekPayDates(weekStart, settings);
+    const companies = getCompanies(settings);
+    const defaultCompany = getDefaultCompany(settings);
+    const hasMultipleCompanies = companies.length > 1;
+    const hasNonDefaultEntries =
+      hasMultipleCompanies &&
+      weekEntries.some((e) => getCompanyById(settings, e.companyId).id !== defaultCompany.id);
+
+    const companyWeekMap = new Map<string, { hours: number; pay: number; dates: string[] }>();
+    if (hasNonDefaultEntries) {
+      weekEntries.forEach((curr) => {
+        const comp = getCompanyById(settings, curr.companyId);
+        const eff = getEntrySettings(curr, settings);
+        const currentAcc = companyWeekMap.get(comp.id) || { hours: 0, pay: 0, dates: [] };
+        currentAcc.hours += calculateWorkHours(curr, eff, true);
+        currentAcc.pay += calculateEarnings(curr, eff);
+        currentAcc.dates.push(curr.date);
+        companyWeekMap.set(comp.id, currentAcc);
+      });
+    }
+
+    const companyWeekBreakdown = hasNonDefaultEntries
+      ? companies
+          .filter((c) => companyWeekMap.has(c.id))
+          .map((c) => {
+            const acc = companyWeekMap.get(c.id)!;
+            return {
+              company: c,
+              hours: acc.hours,
+              pay: acc.pay,
+              payDates: getWeekPayDates(weekStart, settings, c, acc.dates),
+            };
+          })
+      : [];
+
+    const defaultWorkedDates = weekEntries.map((e) => e.date);
+    const payDates = hasNonDefaultEntries
+      ? []
+      : getWeekPayDates(weekStart, settings, defaultCompany, defaultWorkedDates);
 
     return {
       weekHours: totalWeekHours,
@@ -67,7 +104,8 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
       goalProgress,
       goalPercent,
       remainingHours,
-      payDates
+      payDates,
+      companyWeekBreakdown
     };
   }, [entries, settings, t]);
 
@@ -129,16 +167,44 @@ const Dashboard: React.FC<DashboardProps> = ({ entries, settings, onAddClick, on
               </button>
             </div>
             
-            {stats.payDates.length > 0 && (
-              <div className="mt-3 relative z-10 flex items-center gap-1.5 text-[11px] font-bold text-indigo-100/90">
-                <Calendar className="w-3.5 h-3.5 text-indigo-200 flex-shrink-0" />
-                <span>
-                  {t.payDateLabel}: {stats.payDates.map(formatPayDate).join(' · ')} {t.payDateEst}
-                </span>
+            {stats.companyWeekBreakdown.length > 0 ? (
+              <div className="mt-4 relative z-10 space-y-2 bg-white/10 backdrop-blur-sm rounded-2xl p-3 border border-white/15">
+                {stats.companyWeekBreakdown.map((item) => (
+                  <div key={item.company.id} className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="min-w-0">
+                      <p className="font-bold text-white truncate">{item.company.name}</p>
+                      {item.payDates.length > 0 && (
+                        <p className="text-[10px] font-medium text-indigo-100/80 flex items-center gap-1">
+                          <Calendar className="w-3 h-3 text-indigo-200 flex-shrink-0" />
+                          <span className="truncate">
+                            {t.payDateLabel}: {item.payDates.map(formatPayDate).join(' · ')} {t.payDateEst}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <p className="font-black text-white tabular-nums">
+                        {displayCurrency} {formatMoney(item.pay)}
+                      </p>
+                      <p className="text-[10px] font-bold text-indigo-100/80 tabular-nums">
+                        {formatHours(item.hours)}h
+                      </p>
+                    </div>
+                  </div>
+                ))}
               </div>
+            ) : (
+              stats.payDates.length > 0 && (
+                <div className="mt-3 relative z-10 flex items-center gap-1.5 text-[11px] font-bold text-indigo-100/90">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-200 flex-shrink-0" />
+                  <span>
+                    {t.payDateLabel}: {stats.payDates.map(formatPayDate).join(' · ')} {t.payDateEst}
+                  </span>
+                </div>
+              )
             )}
 
-            <div className={`${stats.payDates.length > 0 ? 'mt-6' : 'mt-8'} relative z-10`}>
+            <div className={`${stats.payDates.length > 0 || stats.companyWeekBreakdown.length > 0 ? 'mt-6' : 'mt-8'} relative z-10`}>
               <div className="flex justify-between items-end mb-2">
                 <p className="text-[10px] font-bold text-indigo-100/80 uppercase tracking-widest">{t.goalProgress}</p>
                 <p className="text-xs font-black">

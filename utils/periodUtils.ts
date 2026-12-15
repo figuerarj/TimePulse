@@ -1,7 +1,7 @@
 import { AppSettings, Company, PayFrequency } from '../types';
-import { getDefaultCompany } from './companyUtils';
+import { getCompanyById, getDefaultCompany } from './companyUtils';
 
-export type StatsPeriodType = 'day' | 'week' | 'biweekly' | 'month';
+export type StatsPeriodType = 'day' | 'week' | 'biweekly' | 'month' | 'custom';
 
 export const WEEK_START_DAY = 0; // 0 = Sunday
 export const BIWEEKLY_ANCHOR_DATE = '2026-11-22';
@@ -13,6 +13,12 @@ export interface PeriodRange {
   end: Date;
   startStr: string;
   endStr: string;
+}
+
+export interface CustomPeriodConfig {
+  startStr: string;
+  endStr: string;
+  repeat: boolean;
 }
 
 export const isValidIsoDate = (value?: string): value is string => {
@@ -49,11 +55,14 @@ const toEndOfLocalDay = (date: Date): Date => {
 };
 
 export const getBiweeklyAnchorDate = (
-  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'companies' | 'defaultCompanyId'>
+  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'companies' | 'defaultCompanyId'>,
+  companyId?: string
 ): string => {
   const source: Pick<AppSettings | Company, 'payFrequency' | 'payPeriodStartDate'> =
     Array.isArray(settings.companies) && settings.companies.length > 0
-      ? getDefaultCompany(settings as AppSettings)
+      ? (companyId && companyId !== 'all'
+          ? getCompanyById(settings as AppSettings, companyId)
+          : getDefaultCompany(settings as AppSettings))
       : settings;
   if (source.payFrequency === 'biweekly' && isValidIsoDate(source.payPeriodStartDate)) {
     return source.payPeriodStartDate;
@@ -61,10 +70,30 @@ export const getBiweeklyAnchorDate = (
   return BIWEEKLY_ANCHOR_DATE;
 };
 
+const getCustomPeriodCycle = (
+  base: Date,
+  customConfig: CustomPeriodConfig
+): { start: Date; endDay: Date } => {
+  const anchor = parseLocalDate(customConfig.startStr);
+  const configEnd = parseLocalDate(customConfig.endStr);
+  const durationDays = Math.max(1, getCalendarDayDiff(anchor, configEnd) + 1);
+
+  if (!customConfig.repeat) {
+    return { start: anchor, endDay: configEnd };
+  }
+
+  const diffDays = getCalendarDayDiff(anchor, base);
+  const cycleIndex = Math.floor(diffDays / durationDays);
+  const start = addLocalDays(anchor, cycleIndex * durationDays);
+  const endDay = addLocalDays(start, durationDays - 1);
+  return { start, endDay };
+};
+
 export const getPeriodRange = (
   periodType: StatsPeriodType,
   pivotDate: Date,
-  biweeklyAnchorDate: string = BIWEEKLY_ANCHOR_DATE
+  biweeklyAnchorDate: string = BIWEEKLY_ANCHOR_DATE,
+  customConfig?: CustomPeriodConfig | null
 ): PeriodRange => {
   const base = new Date(pivotDate.getFullYear(), pivotDate.getMonth(), pivotDate.getDate(), 0, 0, 0, 0);
   let start: Date;
@@ -96,6 +125,18 @@ export const getPeriodRange = (
       endDay = new Date(base.getFullYear(), base.getMonth() + 1, 0, 0, 0, 0, 0);
       break;
     }
+    case 'custom': {
+      if (customConfig && isValidIsoDate(customConfig.startStr) && isValidIsoDate(customConfig.endStr) && customConfig.endStr >= customConfig.startStr) {
+        const cycle = getCustomPeriodCycle(base, customConfig);
+        start = cycle.start;
+        endDay = cycle.endDay;
+      } else {
+        const diff = (base.getDay() - WEEK_START_DAY + 7) % 7;
+        start = addLocalDays(base, -diff);
+        endDay = addLocalDays(start, 6);
+      }
+      break;
+    }
   }
 
   const end = toEndOfLocalDay(endDay);
@@ -107,7 +148,12 @@ export const getPeriodRange = (
   };
 };
 
-export const navigatePeriod = (periodType: StatsPeriodType, pivotDate: Date, offset: number): Date => {
+export const navigatePeriod = (
+  periodType: StatsPeriodType,
+  pivotDate: Date,
+  offset: number,
+  customConfig?: CustomPeriodConfig | null
+): Date => {
   switch (periodType) {
     case 'day':
       return addLocalDays(pivotDate, offset);
@@ -121,6 +167,15 @@ export const navigatePeriod = (periodType: StatsPeriodType, pivotDate: Date, off
       const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
       const clampedDay = Math.min(pivotDate.getDate(), lastDay);
       return new Date(targetYear, targetMonth, clampedDay, 0, 0, 0, 0);
+    }
+    case 'custom': {
+      if (!customConfig || !customConfig.repeat) {
+        return pivotDate;
+      }
+      const anchor = parseLocalDate(customConfig.startStr);
+      const configEnd = parseLocalDate(customConfig.endStr);
+      const durationDays = Math.max(1, getCalendarDayDiff(anchor, configEnd) + 1);
+      return addLocalDays(pivotDate, offset * durationDays);
     }
   }
 };
@@ -151,7 +206,7 @@ export const getCalendarWeeks = (
   let gridStart = range.start;
   let gridEnd = parseLocalDate(range.endStr);
 
-  if (periodType === 'month' || periodType === 'biweekly') {
+  if (periodType === 'month' || periodType === 'biweekly' || periodType === 'custom') {
     const leadingDays = (range.start.getDay() - WEEK_START_DAY + 7) % 7;
     gridStart = addLocalDays(range.start, -leadingDays);
     const trailingDays = (WEEK_START_DAY + 6 - gridEnd.getDay() + 7) % 7;
@@ -188,13 +243,19 @@ export interface PayPeriodBounds {
 export const getPayPeriodForDate = (
   targetDate: Date,
   frequency: PayFrequency,
-  anchorStartDate: Date
-): PayPeriodBounds => {
+  anchorStartDate: Date,
+  customOptions?: { customEndDate?: Date; customRepeat?: boolean }
+): PayPeriodBounds | null => {
   const base = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), 0, 0, 0, 0);
   let start: Date;
   let end: Date;
 
   switch (frequency) {
+    case 'daily': {
+      start = base;
+      end = base;
+      break;
+    }
     case 'weekly': {
       const diffDays = getCalendarDayDiff(anchorStartDate, base);
       const cycleIndex = Math.floor(diffDays / 7);
@@ -226,6 +287,26 @@ export const getPayPeriodForDate = (
       end = new Date(base.getFullYear(), base.getMonth() + 1, 0, 0, 0, 0, 0);
       break;
     }
+    case 'custom': {
+      const customEnd = customOptions?.customEndDate;
+      if (!customEnd) return null;
+      const durationDays = getCalendarDayDiff(anchorStartDate, customEnd) + 1;
+      if (durationDays <= 0) return null;
+      if (!customOptions?.customRepeat) {
+        const diffFromStart = getCalendarDayDiff(anchorStartDate, base);
+        if (diffFromStart < 0 || diffFromStart >= durationDays) {
+          return null;
+        }
+        start = anchorStartDate;
+        end = customEnd;
+      } else {
+        const diffDays = getCalendarDayDiff(anchorStartDate, base);
+        const cycleIndex = Math.floor(diffDays / durationDays);
+        start = addLocalDays(anchorStartDate, cycleIndex * durationDays);
+        end = addLocalDays(start, durationDays - 1);
+      }
+      break;
+    }
   }
 
   return {
@@ -242,17 +323,105 @@ export interface PayScheduleSummary {
   refPeriod: PayPeriodBounds;
   refPayDate: Date;
   offsetDays: number;
+  customDurationDays?: number;
+  customRepeat?: boolean;
+  customEndDate?: Date;
 }
 
 export const getPayScheduleSummary = (
-  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate' | 'companies' | 'defaultCompanyId'>
+  settings: Pick<
+    AppSettings,
+    | 'payFrequency'
+    | 'payPeriodStartDate'
+    | 'payPeriodPayDate'
+    | 'payDailyOffsetDays'
+    | 'payCustomEndDate'
+    | 'payCustomRepeat'
+    | 'companies'
+    | 'defaultCompanyId'
+  >,
+  company?: Pick<
+    Company,
+    | 'payFrequency'
+    | 'payPeriodStartDate'
+    | 'payPeriodPayDate'
+    | 'payDailyOffsetDays'
+    | 'payCustomEndDate'
+    | 'payCustomRepeat'
+  >
 ): PayScheduleSummary | null => {
-  const source: Pick<AppSettings | Company, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate'> =
-    Array.isArray(settings.companies) && settings.companies.length > 0
+  const source: Pick<
+    AppSettings | Company,
+    | 'payFrequency'
+    | 'payPeriodStartDate'
+    | 'payPeriodPayDate'
+    | 'payDailyOffsetDays'
+    | 'payCustomEndDate'
+    | 'payCustomRepeat'
+  > = company
+    ? company
+    : Array.isArray(settings.companies) && settings.companies.length > 0
       ? getDefaultCompany(settings as AppSettings)
       : settings;
   const frequency = source.payFrequency;
   if (!frequency) return null;
+
+  if (frequency === 'daily') {
+    if (
+      source.payDailyOffsetDays === undefined ||
+      source.payDailyOffsetDays === null ||
+      !Number.isFinite(Number(source.payDailyOffsetDays)) ||
+      Number(source.payDailyOffsetDays) < 0
+    ) {
+      return null;
+    }
+    const offsetDays = Math.max(0, Math.floor(Number(source.payDailyOffsetDays)));
+    const today = new Date();
+    const anchorDate = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
+    const refPeriod = getPayPeriodForDate(anchorDate, 'daily', anchorDate)!;
+    const refPayDate = addLocalDays(refPeriod.end, offsetDays);
+    return {
+      frequency: 'daily',
+      anchorDate,
+      refPeriod,
+      refPayDate,
+      offsetDays,
+    };
+  }
+
+  if (frequency === 'custom') {
+    if (
+      !isValidIsoDate(source.payPeriodStartDate) ||
+      !isValidIsoDate(source.payCustomEndDate) ||
+      !isValidIsoDate(source.payPeriodPayDate) ||
+      source.payCustomEndDate < source.payPeriodStartDate
+    ) {
+      return null;
+    }
+    const anchorDate = parseLocalDate(source.payPeriodStartDate);
+    const customEndDate = parseLocalDate(source.payCustomEndDate);
+    const refPayDate = parseLocalDate(source.payPeriodPayDate);
+    const customRepeat = Boolean(source.payCustomRepeat);
+    const customDurationDays = getCalendarDayDiff(anchorDate, customEndDate) + 1;
+    const refPeriod: PayPeriodBounds = {
+      start: anchorDate,
+      end: customEndDate,
+      startStr: source.payPeriodStartDate,
+      endStr: source.payCustomEndDate,
+    };
+    const offsetDays = getCalendarDayDiff(customEndDate, refPayDate);
+    return {
+      frequency: 'custom',
+      anchorDate,
+      refPeriod,
+      refPayDate,
+      offsetDays,
+      customDurationDays,
+      customRepeat,
+      customEndDate,
+    };
+  }
+
   if (!isValidIsoDate(source.payPeriodStartDate) || !isValidIsoDate(source.payPeriodPayDate)) {
     return null;
   }
@@ -260,6 +429,7 @@ export const getPayScheduleSummary = (
   const anchorDate = parseLocalDate(source.payPeriodStartDate);
   const refPayDate = parseLocalDate(source.payPeriodPayDate);
   const refPeriod = getPayPeriodForDate(anchorDate, frequency, anchorDate);
+  if (!refPeriod) return null;
   const offsetDays = getCalendarDayDiff(refPeriod.end, refPayDate);
 
   return {
@@ -273,10 +443,67 @@ export const getPayScheduleSummary = (
 
 export const getWeekPayDates = (
   weekStart: Date,
-  settings: Pick<AppSettings, 'payFrequency' | 'payPeriodStartDate' | 'payPeriodPayDate' | 'companies' | 'defaultCompanyId'>
+  settings: Pick<
+    AppSettings,
+    | 'payFrequency'
+    | 'payPeriodStartDate'
+    | 'payPeriodPayDate'
+    | 'payDailyOffsetDays'
+    | 'payCustomEndDate'
+    | 'payCustomRepeat'
+    | 'companies'
+    | 'defaultCompanyId'
+  >,
+  company?: Pick<
+    Company,
+    | 'payFrequency'
+    | 'payPeriodStartDate'
+    | 'payPeriodPayDate'
+    | 'payDailyOffsetDays'
+    | 'payCustomEndDate'
+    | 'payCustomRepeat'
+  >,
+  workedDateStrs?: string[]
 ): Date[] => {
-  const schedule = getPayScheduleSummary(settings);
+  const schedule = getPayScheduleSummary(settings, company);
   if (!schedule) return [];
+
+  if (schedule.frequency === 'daily') {
+    if (!workedDateStrs || workedDateStrs.length === 0) {
+      return [];
+    }
+    const weekStartStr = toLocalDateString(weekStart);
+    const weekEndStr = toLocalDateString(addLocalDays(weekStart, 6));
+    const sortedDates = Array.from(
+      new Set(
+        workedDateStrs.filter(
+          (dateStr) => isValidIsoDate(dateStr) && dateStr >= weekStartStr && dateStr <= weekEndStr
+        )
+      )
+    ).sort();
+
+    const seenPayDateStrs = new Set<string>();
+    const payDates: Date[] = [];
+    for (const dateStr of sortedDates) {
+      const payDate = addLocalDays(parseLocalDate(dateStr), schedule.offsetDays);
+      const payDateStr = toLocalDateString(payDate);
+      if (!seenPayDateStrs.has(payDateStr)) {
+        seenPayDateStrs.add(payDateStr);
+        payDates.push(payDate);
+      }
+    }
+    return payDates;
+  }
+
+  if (schedule.frequency === 'custom' && !schedule.customRepeat && workedDateStrs && workedDateStrs.length > 0) {
+    const hasWorkedDayInPeriod = workedDateStrs.some(
+      (dateStr) =>
+        isValidIsoDate(dateStr) &&
+        dateStr >= schedule.refPeriod.startStr &&
+        dateStr <= schedule.refPeriod.endStr
+    );
+    return hasWorkedDayInPeriod ? [schedule.refPayDate] : [];
+  }
 
   const seenPeriodStarts = new Set<string>();
   const seenPayDateStrs = new Set<string>();
@@ -284,7 +511,12 @@ export const getWeekPayDates = (
 
   for (let i = 0; i < 7; i++) {
     const day = addLocalDays(weekStart, i);
-    const period = getPayPeriodForDate(day, schedule.frequency, schedule.anchorDate);
+    const period = getPayPeriodForDate(day, schedule.frequency, schedule.anchorDate, {
+      customEndDate: schedule.customEndDate,
+      customRepeat: schedule.customRepeat,
+    });
+    if (!period) continue;
+
     if (!seenPeriodStarts.has(period.startStr)) {
       seenPeriodStarts.add(period.startStr);
       const payDate = addLocalDays(period.end, schedule.offsetDays);
